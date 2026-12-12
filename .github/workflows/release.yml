@@ -193,7 +193,9 @@ jobs:
         run: |
           for i in 1 2 3; do
             sudo apt-get update && sudo apt-get install -y --no-install-recommends \
-              xvfb libegl1 libgl1 libxkbcommon-x11-0 libxcb-cursor0 fonts-freefont-otf && break
+              xvfb libegl1 libgl1 libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 \
+              libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 \
+              libxcb-shape0 libxcb-xinerama0 fonts-freefont-otf && break
             sleep 5
           done
       - name: Run downloaded monolithic .AppImage directly (FUSE-free compatible)
@@ -204,7 +206,7 @@ jobs:
           chmod +x "$IMG"
           "$IMG" --list
           "$IMG" --headless-check
-          xvfb-run -a -s "-screen 0 1440x900x24" "$IMG" --smoke-test "$RUNNER_TEMP/octalab_smoke"
+          QT_QPA_PLATFORM=offscreen "$IMG" --smoke-test "$RUNNER_TEMP/octalab_smoke"
       - if: always()
         uses: actions/upload-artifact@v4
         with:

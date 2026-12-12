@@ -23,9 +23,24 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import tempfile
 from pathlib import Path
+
+
+def _configure_pyqt6_plugins() -> None:
+    """Point Qt6 at PyQt6's own bundled plugins dir (survives SFX/AppImage relocation)."""
+    try:
+        import PyQt6  # type: ignore
+        plug = Path(PyQt6.__file__).resolve().parent / "Qt6" / "plugins"
+        if plug.is_dir():
+            os.environ["QT_PLUGIN_PATH"] = str(plug)
+    except Exception:
+        pass
+
+
+_configure_pyqt6_plugins()
 
 from octalab import __version__
 from octalab.discovery import discover_octaves, find_octalink_dir, find_octc_dir

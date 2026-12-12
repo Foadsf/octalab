@@ -100,21 +100,28 @@ class OctaveKernel:
         env["OCTALAB_SIM_CLI"] = str((PACKAGE_ROOT / "sim_cli.py").resolve())
         env["OCTALAB_OCTC_CLI"] = str((PACKAGE_ROOT / "octc_cli.py").resolve())
         env["PYTHONIOENCODING"] = "utf-8"
-        # Ensure Octave's bundled mingw64/bin is discoverable for subprocesses if needed
+        # Isolate GNU Octave's own Qt/plugin runtime from Python's PyQt6 runtime
+        env.pop("QT_PLUGIN_PATH", None)
+        env.pop("CONDA_DLL_SEARCH_MODIFICATION_ENABLE", None)
+        if self.embed_figures:
+            env["QT_QPA_PLATFORM"] = "offscreen"
+        # Ensure Octave's bundled mingw64/bin is discoverable FIRST for Octave's child process
         oct_bin = str(self.install.cli_exe.parent)
-        if oct_bin.lower() not in env.get("PATH", "").lower():
-            env["PATH"] = oct_bin + os.pathsep + env.get("PATH", "")
+        env["PATH"] = oct_bin + os.pathsep + env.get("PATH", "")
         return env
 
-    def start(self, timeout: float = 25.0) -> None:
+    def start(self, timeout: float = 60.0) -> None:
         with self._lock:
             self._start_locked(timeout=timeout)
 
-    def _start_locked(self, timeout: float = 25.0) -> None:
+    def _start_locked(self, timeout: float = 60.0) -> None:
         self._stop_locked()
-        # Prefer octave-gui --no-gui when available: it ships Octave's modern Qt
-        # offscreen graphics toolkit (no FLTK/gnuplot warnings) while staying headless.
-        exe = self.install.gui_exe if (self.embed_figures and self.install.gui_exe) else self.install.cli_exe
+        # Use octave-cli when running from a bundled Windows runtime (zero Qt6 GUI
+        # startup delay on headless runners; figures fall back to gnuplot/fltk cleanly).
+        use_gui = bool(self.embed_figures and self.install.gui_exe)
+        if os.name == "nt" and os.environ.get("OCTALAB_BUNDLED") == "1":
+            use_gui = False
+        exe = self.install.gui_exe if use_gui else self.install.cli_exe
         cmd = [
             str(exe),
             "--no-gui",
