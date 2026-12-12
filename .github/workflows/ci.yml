@@ -29,7 +29,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            octave gnuplot libegl1 libgl1 libxkbcommon-x11-0 libxcb-cursor0 xvfb
+            octave gnuplot fonts-freefont-otf libegl1 libgl1 libxkbcommon-x11-0 libxcb-cursor0 xvfb
       - name: Install Python dependencies
         run: |
           python -m pip install --upgrade pip
