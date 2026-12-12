@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "octalab"
+version = "0.1.0"
+description = "MATLAB & Simulink-style IDE and compatibility layer on top of unmodified GNU Octave + OctaLink"
+readme = "README.md"
+requires-python = ">=3.10"
+license = {text = "GPL-3.0-or-later"}
+dependencies = [
+    "PyQt6>=6.4",
+    "numpy>=1.22",
+    "matplotlib>=3.6",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=7.0"]
+apps = ["scipy>=1.10", "sympy>=1.12"]
+
+[project.scripts]
+octalab = "launch_octalab:main"
+
+[tool.setuptools.packages.find]
+include = ["octalab*"]
+
+[tool.setuptools.package-data]
+octalab = ["octave_shims/*.m", "examples/*.m", "examples/*.omlx"]

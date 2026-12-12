@@ -1,0 +1,75 @@
+# OctaLab
+
+**A MATLAB + Simulink-style desktop IDE and compatibility layer built on top of unmodified GNU Octave and [OctaLink](https://github.com/Foadsf/octalink).**
+
+Applying the zero-fork, isolated-profile philosophy of [FreeCAD NX-Style](https://github.com/Foadsf/freecad-nxstyle) to scientific computing and model-based design: there is **no fork of GNU Octave**, **no fork of OctaLink** (integrated cleanly as `vendor/octalink`), and **your vanilla `~/.octaverc` and Octave GUI settings are never touched**.
+
+---
+
+## How the `freecad-nxstyle` Abstract Architecture Maps to GNU Octave + OctaLink
+
+| `freecad-nxstyle` (FreeCAD → Siemens NX) | **OctaLab** (GNU Octave + OctaLink → MATLAB + Simulink) |
+|---|---|
+| Discovers unmodified FreeCAD via `launch_nx.py` (`--list`, `--freecad`, `--reset-profile`, `--smoke-test`) | Discovers unmodified GNU Octave via `launch_octalab.py` (`--list`, `--octave`, `--reset-profile`, `--smoke-test`, `--eval`) |
+| Isolated private profile (`%LOCALAPPDATA%\FreeCAD-NXStyle\profile-<ver>`), refuses overlap with vanilla config | Isolated private profile (`%LOCALAPPDATA%\OctaLab\profile-<ver>`), launches Octave with `--no-init-file` + private `octalab_init.m`, refuses overlap with `~/.config/octave` or `~/.octaverc` |
+| Vendors companion FLOSS add-ons as git submodules (`vendor/freecad-strata`, `vendor/Katydid`) | Vendors unmodified [OctaLink](https://github.com/Foadsf/octalink) as `vendor/octalink` and embeds `OctaLinkMainWindow` directly into the PyQt6 desktop |
+| Rebuilds UI chrome into NX Ribbon, Quick Access Bar, Command Finder, Resource Bar & Navigators | Native PyQt6 MATLAB R2024b (Light) & R2025a (Dark) Toolstrip (`HOME`, `PLOTS`, `APPS`, `EDITOR`, `SIMULINK`), Quick Access Bar, Command Finder (`Ctrl+Shift+P`), Current Folder, Editor, Live Editor, Variable Editor, Command Window, Workspace & Command History |
+| Maps NX command names & workflows to real FreeCAD commands & workbenches | Maps MATLAB Toolboxes ↔ GNU Octave Forge packages (`control`, `signal`, `statistics`, `optim`, `symbolic`, `image`, `splines`, `tablicious`, ...), adds non-shadowing MATLAB compat shims (`tiledlayout`, `nexttile`, `xline`, `yline`, `sgtitle`, `exportgraphics`, `clip`, `rescale`, `normalize`, `bounds`, `contains`/`startsWith`/`endsWith`, `readmatrix`/`writematrix`), and bridges MATLAB's `simulink`, `open_system`, `sim()`, `get_param`, `set_param`, and `openvar` directly to OctaLink & OctaLab |
+
+---
+
+## Key Capabilities
+
+- **Persistent GNU Octave Engine (`octalab/kernel.py`)**: Runs real GNU Octave (`octave-gui --no-gui` when available for Octave's native offscreen **Qt** figure renderer, falling back to `octave-cli` + `gnuplot`) with sentinel-framed execution, live Workspace JSON snapshots, Variable Editor 2D grid read/write, Tab completion (`completion_matches`), and clean interrupt/restart recovery.
+- **Authentic MATLAB Desktop (`octalab/ui/`)**:
+  - **Toolstrip Ribbon**: `HOME`, context-aware `PLOTS` gallery (enables plot types matching your selected Workspace variables), `APPS`, `EDITOR`, and `SIMULINK`.
+  - **Code Editor (`.m`)**: MATLAB/Octave syntax highlighting, `%%` section shading, `F5` Run, `Ctrl+Enter` Run Section, `Ctrl+R`/`Ctrl+T` Comment/Uncomment, and clickable Breakpoint gutter (`dbstop`/`dbclear`).
+  - **Live Script Editor (`.omlx`)**: Alternating Markdown text cells and runnable Octave code cells with **inline text outputs & inline figures**, plus Export to `.m` and HTML.
+  - **Variable Editor**: Double-click any matrix/vector/struct/cell in Workspace (or run `openvar('A')`) to inspect and edit cells live.
+  - **Docked High-DPI Figures**: Plots (`plot`, `surf`, `bode`, `step`, `tiledlayout`, `xline`, `yline`) automatically dock into zoomable Figure tabs with PNG/SVG/PDF export.
+  - **Engineering Apps (`APPS` tab)**: Control System Designer (`control`), Signal Analyzer & Filter Designer (`signal`), Curve Fitter, and MATLAB↔Octave Forge Toolbox Manager — every app can generate clean `.m` scripts back into the Editor.
+  - **Light & R2025a Dark Themes**: One-click switch in the Quick Access Bar.
+- **Seamless Embedded Simulink (OctaLink) + CLI Bridge**:
+  - Open embedded OctaLink from the **Simulink** button or by typing `simulink` or `open_system('mwe_dc_motor')` in the Command Window.
+  - Run block diagrams programmatically from Octave scripts and the Command Window:
+    ```matlab
+    out = sim('mwe_dc_motor', 'StopTime', '3', 'Backend', 'python');
+    plot(out.tout, out.yout); grid on;
+    ```
+  - Read/write model & block parameters via `get_param()` and `set_param()`.
+  - One-click **Push Workspace → Simulink** and **Pull Scope Signals → Octave (`out`)** sync bar.
+
+---
+
+## Quick Start
+
+```bash
+git clone --recursive <repo-url>
+python -m pip install -e .
+python launch_octalab.py
+```
+
+On Windows, double-click `launch_octalab.bat` or run `./launch_octalab.ps1`. On Linux/macOS, run `sh launch_octalab.sh`.
+
+### CLI Options
+
+```bash
+python launch_octalab.py --list                  # list discovered GNU Octave installs & OctaLink status
+python launch_octalab.py --octave /path/to/oct   # target a specific GNU Octave binary
+python launch_octalab.py --model mwe_dc_motor    # open directly into an OctaLink Simulink model
+python launch_octalab.py --theme dark            # launch with MATLAB R2025a-style Dark theme
+python launch_octalab.py --eval "disp(magic(3))" # headless execution in the isolated Octave kernel
+python launch_octalab.py --reset-profile         # wipe and recreate the private OctaLab profile
+python launch_octalab.py --smoke-test smoke_out  # run full end-to-end self-test & capture screenshots
+```
+
+## Verification
+
+```bash
+pytest -v
+python launch_octalab.py --smoke-test smoke_out
+```
+
+## License
+
+GNU General Public License v3.0 or later (`GPL-3.0-or-later`), matching GNU Octave and OctaLink.

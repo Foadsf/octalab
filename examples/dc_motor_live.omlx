@@ -1,0 +1,22 @@
+{
+  "format": "octalab-live-script",
+  "version": 1,
+  "cells": [
+    {
+      "type": "markdown",
+      "source": "# DC Motor Control & Simulink (OctaLink) Live Script\n\nThis OctaLab Live Script combines GNU Octave's `control` toolbox with live `sim()` execution of the embedded OctaLink Simulink model `mwe_dc_motor`."
+    },
+    {
+      "type": "code",
+      "source": "out = sim('mwe_dc_motor', 'StopTime', '3', 'Backend', 'python');\nfprintf('Simulated %s: %d samples, %d channel(s)\\n', out.ModelName, numel(out.tout), columns(out.yout));\ntiledlayout(2, 1);\nnexttile;\nplot(out.tout, out.yout(:, 1), 'LineWidth', 1.8); grid on;\nyline(out.yout(end, 1), '--', 'Steady State');\ntitle('DC Motor Angular Speed (rad/s)'); xlabel('Time (s)'); ylabel('rad/s');\nnexttile;\nplot(out.tout, out.yout(:, 2), 'r', 'LineWidth', 1.8); grid on;\ntitle('Armature Current (A)'); xlabel('Time (s)'); ylabel('A');"
+    },
+    {
+      "type": "markdown",
+      "source": "## Frequency-Domain Verification with Octave Control Toolbox\nCompare the time-domain Simulink response against the analytical transfer function using GNU Octave's `control` Forge package."
+    },
+    {
+      "type": "code",
+      "source": "pkg load control;\nJ = 0.01; b = 0.1; K = 0.01; R = 1; L = 0.5;\ns = tf('s');\nP_motor = K / ((J*s + b)*(L*s + R) + K^2);\nfigure('Name', 'Analytical vs Simulink');\n[y_tf, t_tf] = step(P_motor, 3);\nplot(t_tf, y_tf, 'k-', 'LineWidth', 2); hold on;\nplot(out.tout, out.yout(:, 1), 'r--', 'LineWidth', 1.4); hold off;\ngrid on; legend('Octave control tf()', 'OctaLink sim()');\ntitle('Analytical Step vs. OctaLink Block Diagram');"
+    }
+  ]
+}

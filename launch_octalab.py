@@ -1,0 +1,239 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Launch OctaLab — MATLAB & Simulink-style IDE on unmodified GNU Octave + OctaLink.
+
+Directly mirrors freecad-nxstyle's zero-fork launcher architecture:
+- Discovers vanilla GNU Octave without patching or touching ~/.octaverc
+- Creates an isolated private profile under %LOCALAPPDATA%/OctaLab/profile-<ver>
+  (or ~/.local/share/octalab/profile-<ver> on Linux, ~/Library/Application Support/OctaLab on macOS)
+- Embeds unmodified vendor/octalink for Simulink-style block diagram modeling
+- Supports --list, --octave PATH, --reset-profile, --eval CODE, --smoke-test OUTDIR
+
+Usage:
+    python launch_octalab.py [files...]
+    python launch_octalab.py --list
+    python launch_octalab.py --octave PATH
+    python launch_octalab.py --reset-profile
+    python launch_octalab.py --eval "disp(magic(3))"
+    python launch_octalab.py --model mwe_dc_motor
+    python launch_octalab.py --smoke-test smoke_out
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import tempfile
+from pathlib import Path
+
+from octalab import __version__
+from octalab.discovery import discover_octaves, find_octalink_dir
+from octalab.kernel import OctaveKernel
+from octalab.profile import ensure_profile
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="launch_octalab.py",
+        description="Run unmodified GNU Octave + OctaLink inside a MATLAB & Simulink-style IDE.",
+    )
+    p.add_argument("files", nargs="*", help="Scripts (.m), Live Scripts (.omlx), or Simulink models (.json) to open.")
+    p.add_argument("--list", action="store_true", help="List discovered GNU Octave installations and OctaLink status.")
+    p.add_argument("--octave", metavar="PATH", help="Explicit path to octave-cli / octave executable.")
+    p.add_argument("--profile-dir", metavar="DIR", help="Override private profile directory.")
+    p.add_argument("--reset-profile", action="store_true", help="Wipe and recreate the private OctaLab profile.")
+    p.add_argument("--model", metavar="NAME_OR_PATH", help="Open a Simulink (OctaLink) model on startup.")
+    p.add_argument("--theme", choices=("light", "dark"), help="Start with MATLAB Light or R2025a Dark theme.")
+    p.add_argument("--eval", metavar="CODE", help="Run MATLAB/Octave code headlessly in the isolated kernel and exit.")
+    p.add_argument(
+        "--smoke-test",
+        metavar="OUTDIR",
+        help="Run end-to-end automated self-test (kernel, shims, figure capture, sim(), GUI screenshots) in a throwaway profile.",
+    )
+    return p
+
+
+def _cmd_list(explicit: str | None) -> int:
+    installs = discover_octaves(explicit)
+    if not installs:
+        print("No GNU Octave installation found. Install GNU Octave or pass --octave PATH.")
+    else:
+        print(f"Discovered {len(installs)} GNU Octave installation(s):")
+        for i, inst in enumerate(installs, 1):
+            gui_s = f" (gui: {inst.gui_exe})" if inst.gui_exe else ""
+            print(f"  {i}. GNU Octave {inst.version_str}: {inst.cli_exe}{gui_s}")
+    ol = find_octalink_dir()
+    print(f"OctaLink submodule: {ol if ol else 'MISSING (run: git submodule update --init)'}")
+    return 0 if installs else 1
+
+
+def _cmd_eval(code: str, install, profile) -> int:
+    kernel = OctaveKernel(install=install, profile=profile, embed_figures=False)
+    try:
+        kernel.start()
+        res = kernel.execute(code)
+        if res.output:
+            print(res.output, end="")
+        if res.error:
+            print(res.error, end="", file=sys.stderr)
+        return 0 if res.ok else 1
+    finally:
+        kernel.stop()
+
+
+def _cmd_smoke_test(outdir: Path, install) -> int:
+    outdir = outdir.resolve()
+    outdir.mkdir(parents=True, exist_ok=True)
+    report: dict = {"version": __version__, "octave": install.version_str, "checks": {}}
+
+    with tempfile.TemporaryDirectory(prefix="octalab-smoke-") as td:
+        prof = ensure_profile(install.profile_tag, custom_root=Path(td) / "profile", reset=True)
+        kernel = OctaveKernel(install=install, profile=prof, embed_figures=True)
+        try:
+            kernel.start()
+            # 1. Core math + workspace
+            r1 = kernel.execute("A = magic(3); x = linspace(0, 2*pi, 120); y = sin(x); s = sum(diag(A)); disp(s);")
+            report["checks"]["kernel_math"] = {"ok": r1.ok and "15" in r1.output, "workspace_count": len(r1.workspace)}
+
+            # 2. MATLAB compatibility shims + offscreen figure capture
+            r2 = kernel.execute(
+                "tiledlayout(2,1); nexttile; plot(x, y, 'LineWidth', 1.6); xline(pi, '--', 'pi'); yline(0); grid on; title('Sine'); "
+                "nexttile; plot(x, cos(x), 'r', 'LineWidth', 1.6); grid on; title('Cosine'); "
+                "c = clip([-2, 0.5, 5], 0, 1); disp(c);"
+            )
+            fig_png = r2.figures[0]["png_path"] if r2.figures else ""
+            fig_ok = bool(fig_png and Path(fig_png).is_file() and Path(fig_png).stat().st_size > 1000)
+            if fig_ok:
+                (outdir / "smoke_figure.png").write_bytes(Path(fig_png).read_bytes())
+            report["checks"]["compat_shims_and_figures"] = {"ok": r2.ok and fig_ok, "figures": len(r2.figures)}
+
+            # 3. Simulink (OctaLink) sim() + get_param() bridge
+            r3 = kernel.execute(
+                "st = get_param('mwe_dc_motor', 'StopTime'); "
+                "out = sim('mwe_dc_motor', 'StopTime', '2', 'Backend', 'python'); "
+                "fprintf('st=%s n=%d ch=%d\\n', st, numel(out.tout), columns(out.yout));"
+            )
+            report["checks"]["simulink_cli_bridge"] = {
+                "ok": r3.ok and "n=401" in r3.output and "ch=2" in r3.output,
+                "output": r3.output.strip(),
+            }
+
+            # 4. Variable Editor fetch + Forge packages
+            va = kernel.fetch_variable("A")
+            pkgs = kernel.list_packages()
+            report["checks"]["variable_editor_and_packages"] = {
+                "ok": bool(va.get("ok")) and len(va.get("rows", [])) == 3,
+                "installed_packages": len(pkgs),
+            }
+        finally:
+            kernel.stop()
+
+        # 5. Live GUI + embedded OctaLink screenshot capture
+        from PyQt6.QtCore import QTimer
+        from PyQt6.QtWidgets import QApplication
+        from octalab.ui.main_window import OctaLabMainWindow
+
+        app = QApplication.instance() or QApplication(["octalab-smoke"])
+        win = OctaLabMainWindow(install=install, profile=prof)
+        win.resize(1400, 860)
+        win.show()
+        app.processEvents()
+
+        # Run a real script and open Simulink model for screenshots
+        captured = {"done": False}
+
+        def capture_stage_1() -> None:
+            win.run_command("A = magic(4); t = linspace(0, 4*pi, 250); y = exp(-0.15*t).*sin(2*t); figure('Name','Damped Wave'); plot(t,y,'LineWidth',1.8); grid on; title('Damped Harmonic Wave');")
+
+        def capture_stage_2() -> None:
+            app.processEvents()
+            win.grab().save(str(outdir / "octalab_desktop_light.png"))
+            win.open_simulink_model("mwe_dc_motor")
+            app.processEvents()
+            QTimer.singleShot(800, capture_stage_3)
+
+        def capture_stage_3() -> None:
+            app.processEvents()
+            win.grab().save(str(outdir / "octalab_simulink_embedded.png"))
+            win.toggle_theme()
+            win.center_tabs.setCurrentIndex(0)
+            win.toolstrip.setCurrentIndex(0)
+            app.processEvents()
+            QTimer.singleShot(400, capture_stage_4)
+
+        def capture_stage_4() -> None:
+            app.processEvents()
+            win.grab().save(str(outdir / "octalab_desktop_dark.png"))
+            captured["done"] = True
+            win.close()
+            app.quit()
+
+        win.bridge.ready.connect(lambda _v: QTimer.singleShot(200, capture_stage_1))
+        win.bridge.figures_updated.connect(lambda _f: QTimer.singleShot(400, capture_stage_2))
+        QTimer.singleShot(25000, lambda: (win.close(), app.quit()))
+        app.exec()
+
+        shots = [
+            outdir / "octalab_desktop_light.png",
+            outdir / "octalab_simulink_embedded.png",
+            outdir / "octalab_desktop_dark.png",
+        ]
+        report["checks"]["gui_and_embedded_octalink"] = {
+            "ok": captured["done"] and all(s.is_file() and s.stat().st_size > 5000 for s in shots),
+            "screenshots": [str(s) for s in shots if s.is_file()],
+        }
+
+    all_ok = all(v.get("ok", False) for v in report["checks"].values())
+    report["all_ok"] = all_ok
+    (outdir / "smoke_report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+    print(json.dumps(report, indent=2))
+    return 0 if all_ok else 1
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = _build_parser().parse_args(argv)
+    if args.list:
+        return _cmd_list(args.octave)
+
+    installs = discover_octaves(args.octave)
+    if not installs:
+        print(
+            "ERROR: Could not find a GNU Octave installation.\n"
+            "Install GNU Octave or pass --octave PATH (or set OCTALAB_OCTAVE).",
+            file=sys.stderr,
+        )
+        return 1
+    install = installs[0]
+
+    if args.smoke_test:
+        return _cmd_smoke_test(Path(args.smoke_test), install)
+
+    custom_prof = Path(args.profile_dir) if args.profile_dir else None
+    profile = ensure_profile(install.profile_tag, custom_root=custom_prof, reset=args.reset_profile)
+
+    if args.eval:
+        return _cmd_eval(args.eval, install, profile)
+
+    from PyQt6.QtWidgets import QApplication
+    from octalab.ui.main_window import OctaLabMainWindow
+
+    app = QApplication(sys.argv)
+    app.setApplicationName("OctaLab")
+    app.setStyle("Fusion")
+
+    win = OctaLabMainWindow(install=install, profile=profile)
+    if args.theme:
+        win._apply_theme(args.theme == "dark")
+    for f in args.files:
+        p = Path(f)
+        if p.is_file():
+            win.open_file(p)
+    if args.model:
+        win.open_simulink_model(args.model)
+    win.show()
+    return app.exec()
+
+
+if __name__ == "__main__":
+    sys.exit(main())
