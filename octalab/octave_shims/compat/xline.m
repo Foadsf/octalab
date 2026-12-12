@@ -20,7 +20,7 @@ function h = xline (xval, varargin)
   if (k <= numel (varargin))
     extra = varargin(k:end);
   endif
-  h = gobjects (numel (xval), 1);
+  h = zeros (numel (xval), 1);
   for i = 1:numel (xval)
     h(i) = plot ([xval(i) xval(i)], yl, ls, extra{:});
     if (~isempty (lbl))

@@ -20,7 +20,7 @@ function h = yline (yval, varargin)
   if (k <= numel (varargin))
     extra = varargin(k:end);
   endif
-  h = gobjects (numel (yval), 1);
+  h = zeros (numel (yval), 1);
   for i = 1:numel (yval)
     h(i) = plot (xl, [yval(i) yval(i)], ls, extra{:});
     if (~isempty (lbl))
