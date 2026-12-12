@@ -46,10 +46,14 @@ if (-not (Test-Path $MambaExe)) {
 $EnvDir = Join-Path $Payload "env"
 Invoke-Checked "micromamba create" {
     & $MambaExe create -y -p $EnvDir -c conda-forge --override-channels --platform win-64 `
-        python=3.12 numpy matplotlib-base scipy sympy pip zstandard
+        python=3.12 vc14_runtime numpy matplotlib-base scipy sympy pip zstandard
 }
 Invoke-Checked "pip PyQt6" {
-    & (Join-Path $EnvDir "python.exe") -m pip install --no-cache-dir "PyQt6>=6.6"
+    & (Join-Path $EnvDir "python.exe") -m pip install --no-cache-dir "PyQt6==6.7.1"
+}
+Invoke-Checked "verify Windows PyQt6 import" {
+    $env:CONDA_DLL_SEARCH_MODIFICATION_ENABLE = "1"
+    & (Join-Path $EnvDir "python.exe") -c "import PyQt6.QtWidgets, numpy, matplotlib, scipy, sympy; print('WIN_DEPS_OK')"
 }
 
 # 1b. Fetch official unmodified portable GNU Octave Windows release (.7z)

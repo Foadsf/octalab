@@ -98,9 +98,11 @@ jobs:
           submodules: recursive
       - name: Install AppImage build helpers
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            curl desktop-file-utils libfuse2t64 libegl1 libgl1 libxkbcommon-x11-0
+          for i in 1 2 3; do
+            sudo apt-get update && sudo apt-get install -y --no-install-recommends \
+              curl desktop-file-utils libfuse2t64 libegl1 libgl1 libxkbcommon-x11-0 && break
+            sleep 5
+          done
       - name: Build single-file monolithic executable (.AppImage)
         run: |
           desktop-file-validate packaging/linux/octalab.desktop
@@ -189,8 +191,11 @@ jobs:
           path: dl
       - name: Install minimal Xvfb for headless GUI verification
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends xvfb libegl1 libgl1 libxkbcommon-x11-0 libxcb-cursor0 fonts-freefont-otf
+          for i in 1 2 3; do
+            sudo apt-get update && sudo apt-get install -y --no-install-recommends \
+              xvfb libegl1 libgl1 libxkbcommon-x11-0 libxcb-cursor0 fonts-freefont-otf && break
+            sleep 5
+          done
       - name: Run downloaded monolithic .AppImage directly (FUSE-free compatible)
         env:
           APPIMAGE_EXTRACT_AND_RUN: "1"

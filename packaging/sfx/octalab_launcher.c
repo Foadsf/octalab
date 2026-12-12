@@ -28,6 +28,7 @@
 #  include <process.h>
 #  define PATH_SEP '\\'
 #else
+#  include <dirent.h>
 #  include <limits.h>
 #  include <sys/stat.h>
 #  include <sys/types.h>
@@ -537,7 +538,10 @@ int main(int argc, char **argv) {
     snprintf(oct_home, sizeof(oct_home), "%s\\octave\\mingw64", rt);
     if (file_exists(oct_home)) SetEnvironmentVariableA("OCTAVE_HOME", oct_home);
 
-    /* Prepend bundled conda-forge Python DLL dirs and Octave/octc dirs to PATH */
+    /* Prepend bundled conda-forge Python DLL dirs and octc dir to PATH.
+     * Deliberately do NOT add octave\mingw64\bin here because Octave ships
+     * MinGW Qt6 DLLs that would collide with MSVC PyQt6! Octave finds its
+     * own DLLs next to octave-cli.exe automatically. */
     char old_path[16384];
     DWORD old_len = GetEnvironmentVariableA("PATH", old_path, (DWORD)sizeof(old_path));
     if (old_len >= sizeof(old_path)) old_len = 0;
@@ -545,8 +549,8 @@ int main(int argc, char **argv) {
     char new_path[32768];
     snprintf(
         new_path, sizeof(new_path),
-        "%s\\env;%s\\env\\Library\\bin;%s\\env\\Library\\mingw-w64\\bin;%s\\env\\Scripts;%s\\octave\\mingw64\\bin;%s\\octc;%s",
-        rt, rt, rt, rt, rt, rt, old_path
+        "%s\\env;%s\\env\\Library\\bin;%s\\env\\Scripts;%s\\octc;%s",
+        rt, rt, rt, rt, old_path
     );
     SetEnvironmentVariableA("PATH", new_path);
 
@@ -592,6 +596,32 @@ int main(int argc, char **argv) {
     char oct_home[4096];
     snprintf(oct_home, sizeof(oct_home), "%s/env", rt);
     setenv("OCTAVE_HOME", oct_home, 1);
+
+#ifdef __APPLE__
+    /* Relocated conda-forge Octave Mach-O libs live in env/lib and env/lib/octave/<ver>.
+     * DYLD_FALLBACK_LIBRARY_PATH only resolves missing relocated paths and never shadows
+     * PyQt6's own @loader_path/@rpath Qt6 frameworks. */
+    char dyld_fb[16384];
+    snprintf(dyld_fb, sizeof(dyld_fb), "%s/env/lib", rt);
+    char oct_lib_root[4096];
+    snprintf(oct_lib_root, sizeof(oct_lib_root), "%s/env/lib/octave", rt);
+    DIR *od = opendir(oct_lib_root);
+    if (od) {
+        struct dirent *de;
+        while ((de = readdir(od)) != NULL) {
+            if (de->d_name[0] == '.') continue;
+            size_t cur = strlen(dyld_fb);
+            snprintf(dyld_fb + cur, sizeof(dyld_fb) - cur, ":%s/%s", oct_lib_root, de->d_name);
+        }
+        closedir(od);
+    }
+    const char *old_dyld = getenv("DYLD_FALLBACK_LIBRARY_PATH");
+    if (old_dyld && old_dyld[0]) {
+        size_t cur = strlen(dyld_fb);
+        snprintf(dyld_fb + cur, sizeof(dyld_fb) - cur, ":%s", old_dyld);
+    }
+    setenv("DYLD_FALLBACK_LIBRARY_PATH", dyld_fb, 1);
+#endif
 
     const char *old_path = getenv("PATH");
     char new_path[16384];

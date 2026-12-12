@@ -66,6 +66,18 @@ mkdir -p payload/octc payload/octalab
 find "$WORK/payload/env" -type d \( -name "__pycache__" -o -name "tests" -o -name "test" \) -prune -exec rm -rf {} + 2>/dev/null || true
 find "$WORK/payload/env" -name "*.a" -delete 2>/dev/null || true
 
+# Make conda-forge octave-cli relocatable across arbitrary runtime cache directories
+OCT_VER_DIR="$(ls -d "$WORK/payload/env/lib/octave"/* 2>/dev/null | head -n 1 || true)"
+OCT_VER_NAME="$(basename "${OCT_VER_DIR:-}")"
+for bin in "$WORK/payload/env/bin"/octave-cli*; do
+    [ -f "$bin" ] && [ ! -L "$bin" ] || continue
+    install_name_tool -add_rpath "@executable_path/../lib" "$bin" 2>/dev/null || true
+    if [ -n "$OCT_VER_NAME" ]; then
+        install_name_tool -add_rpath "@executable_path/../lib/octave/$OCT_VER_NAME" "$bin" 2>/dev/null || true
+    fi
+    codesign --force --sign - "$bin" 2>/dev/null || true
+done
+
 # 2. Fetch SHA-256-verified native octc binary
 python3 "$ROOT/packaging/bundle.py" fetch-octc "macos-$ARCH" "$WORK/payload/octc/octc"
 
