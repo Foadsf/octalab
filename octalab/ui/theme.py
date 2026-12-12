@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Authentic MATLAB R2024b (Light) & R2025a (Dark) themes and vector SVG icon engine."""
+"""Authentic MATLAB R2024b (Light) & R2025a (Dark) themes and crisp vector SVG icon set."""
 
 from __future__ import annotations
 
@@ -24,55 +24,59 @@ QWidget {
     font-family: 'Segoe UI', 'Helvetica Neue', Arial, sans-serif;
     font-size: 12px;
 }
-/* Quick Access / Top Strip */
-QWidget#QatBar {
+/* Unified MATLAB Top Header Strip (Tabs + Quick Access + Search Documentation) */
+QWidget#TopHeaderStrip {
     background: #0076A8;
     color: #FFFFFF;
 }
-QWidget#QatBar QLabel {
+QWidget#TopHeaderStrip QLabel {
     color: #FFFFFF;
-    font-weight: 600;
 }
-QWidget#QatBar QToolButton {
+QWidget#TopHeaderStrip QToolButton {
     color: #FFFFFF;
     background: transparent;
     border: 1px solid transparent;
     border-radius: 3px;
     padding: 3px 6px;
 }
-QWidget#QatBar QToolButton:hover {
+QWidget#TopHeaderStrip QToolButton:hover {
     background: rgba(255, 255, 255, 0.18);
-    border-color: rgba(255, 255, 255, 0.3);
+    border-color: rgba(255, 255, 255, 0.28);
 }
-QWidget#QatBar QLineEdit {
-    background: rgba(255, 255, 255, 0.94);
-    color: #1F2933;
+QWidget#TopHeaderStrip QLineEdit#DocSearch {
+    background: #FFFFFF;
+    color: #212121;
     border: 1px solid #005B82;
-    border-radius: 3px;
-    padding: 3px 8px;
+    border-radius: 12px;
+    padding: 3px 12px;
+    font-size: 11px;
 }
-/* MATLAB Toolstrip (Ribbon) */
+/* MATLAB Toolstrip Ribbon */
+QTabWidget#Toolstrip {
+    background: #0076A8;
+}
 QTabWidget#Toolstrip::pane {
     border: 0;
-    border-bottom: 1px solid #C8C8C8;
+    border-bottom: 1px solid #C8CDD2;
     background: #F5F6F7;
 }
 QTabWidget#Toolstrip > QTabBar {
     background: #0076A8;
+    qproperty-drawBase: 0;
 }
 QTabWidget#Toolstrip > QTabBar::tab {
     background: transparent;
     color: #E3F2FA;
     font-weight: 600;
     font-size: 11px;
-    letter-spacing: 0.4px;
+    letter-spacing: 0.5px;
     padding: 6px 16px;
     margin-right: 2px;
     border-top-left-radius: 3px;
     border-top-right-radius: 3px;
 }
 QTabWidget#Toolstrip > QTabBar::tab:hover {
-    background: rgba(255, 255, 255, 0.15);
+    background: rgba(255, 255, 255, 0.16);
     color: #FFFFFF;
 }
 QTabWidget#Toolstrip > QTabBar::tab:selected {
@@ -81,91 +85,104 @@ QTabWidget#Toolstrip > QTabBar::tab:selected {
 }
 QFrame.RibbonSection {
     border: 0;
-    border-right: 1px solid #D4D7DC;
+    border-right: 1px solid #D5D9DE;
     background: transparent;
-    padding: 2px 6px;
+    padding: 1px 6px;
 }
 QLabel.RibbonSectionTitle {
     color: #616E7C;
     font-size: 10px;
     font-weight: 600;
-    letter-spacing: 0.4px;
+    letter-spacing: 0.5px;
 }
 QToolButton.RibbonLarge {
-    background: transparent;
-    border: 1px solid transparent;
-    border-radius: 3px;
-    padding: 4px 8px;
-    color: #1F2933;
-    font-size: 11px;
-}
-QToolButton.RibbonLarge:hover {
-    background: #DCEEFF;
-    border-color: #80BCE6;
-}
-QToolButton.RibbonLarge:pressed {
-    background: #C4E2FC;
-}
-QToolButton.RibbonLarge:disabled {
-    color: #9AA5B1;
-}
-QToolButton.RibbonSmall {
     background: transparent;
     border: 1px solid transparent;
     border-radius: 3px;
     padding: 3px 7px;
     color: #1F2933;
     font-size: 11px;
+}
+QToolButton.RibbonLarge:hover {
+    background: #DCEEFF;
+    border-color: #7BB9E8;
+}
+QToolButton.RibbonLarge:pressed {
+    background: #C4E2FC;
+}
+QToolButton.RibbonLarge:disabled {
+    color: #A0AAB5;
+}
+QToolButton.RibbonSmall {
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 3px;
+    padding: 2px 7px;
+    color: #1F2933;
+    font-size: 11px;
     text-align: left;
 }
 QToolButton.RibbonSmall:hover {
     background: #DCEEFF;
-    border-color: #80BCE6;
+    border-color: #7BB9E8;
 }
 QToolButton.RibbonSmall:disabled {
-    color: #9AA5B1;
+    color: #A0AAB5;
 }
-/* Current Folder Address Bar */
+/* MATLAB Address / Breadcrumb Bar */
 QFrame#AddressBar {
     background: #FAFAFA;
     border-bottom: 1px solid #D0D4D9;
-    padding: 3px 6px;
+    padding: 2px 6px;
+}
+QToolButton.BreadcrumbChip {
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 2px;
+    padding: 2px 5px;
+    color: #1F2933;
+    font-size: 11px;
+}
+QToolButton.BreadcrumbChip:hover {
+    background: #DCEEFF;
+    border-color: #9BC8EA;
 }
 QLineEdit {
     background: #FFFFFF;
     color: #212121;
-    border: 1px solid #BDBDBD;
+    border: 1px solid #C2C7CE;
     border-radius: 2px;
-    padding: 4px 6px;
+    padding: 3px 6px;
 }
 QLineEdit:focus {
     border-color: #0076A8;
 }
-/* Dock Panels */
+/* Dock Panels (MATLAB Chrome) */
 QDockWidget {
-    titlebar-close-icon: none;
     font-weight: 600;
     color: #1F2933;
 }
 QDockWidget::title {
-    background: #E4E7EB;
-    color: #1F2933;
-    padding: 5px 8px;
-    border-bottom: 1px solid #CBD2D9;
+    background: #E7EAEE;
+    color: #243B53;
+    padding: 4px 8px;
+    border-bottom: 1px solid #CFD5DC;
+    font-size: 11px;
     text-align: left;
 }
 /* Document & Figure Tabs */
 QTabWidget#CenterTabs::pane {
-    border: 1px solid #CBD2D9;
+    border: 1px solid #CFD5DC;
     background: #FFFFFF;
 }
 QTabWidget#CenterTabs > QTabBar::tab {
-    background: #E8ECEF;
+    background: #E9EDF1;
     color: #3E4C59;
-    padding: 6px 12px;
-    border: 1px solid #CBD2D9;
+    padding: 5px 12px;
+    border: 1px solid #CFD5DC;
     border-bottom: 0;
-    margin-right: 2px;
+    margin-right: 1px;
+    font-size: 11px;
 }
 QTabWidget#CenterTabs > QTabBar::tab:selected {
     background: #FFFFFF;
@@ -176,46 +193,52 @@ QTabWidget#CenterTabs > QTabBar::tab:selected {
 /* Trees, Tables, Lists */
 QTreeWidget, QTreeView, QTableWidget, QListWidget {
     background: #FFFFFF;
-    alternate-background-color: #F7F9FB;
+    alternate-background-color: #F8FAFC;
     color: #1F2933;
-    border: 1px solid #D4D7DC;
-    gridline-color: #E4E7EB;
+    border: 0;
+    gridline-color: #E8ECEF;
     selection-background-color: #CCE4F7;
     selection-color: #102A43;
 }
 QHeaderView::section {
-    background: #EDF0F3;
+    background: #F0F2F5;
     color: #334E68;
     border: 0;
-    border-right: 1px solid #D4D7DC;
-    border-bottom: 1px solid #CBD2D9;
-    padding: 4px 6px;
+    border-right: 1px solid #D8DDE3;
+    border-bottom: 1px solid #CFD5DC;
+    padding: 3px 6px;
     font-weight: 600;
     font-size: 11px;
 }
-/* Command Window & Editor */
-QPlainTextEdit#CommandOutput {
+/* Inline Command Window */
+QTextEdit#CommandConsole {
     background: #FFFFFF;
     color: #102A43;
     border: 0;
     font-family: 'Cascadia Code', 'Consolas', 'Courier New', monospace;
     font-size: 12px;
 }
-QLineEdit#CommandInput {
-    background: #FFFFFF;
-    color: #102A43;
-    border: 0;
-    border-top: 1px solid #E4E7EB;
-    font-family: 'Cascadia Code', 'Consolas', 'Courier New', monospace;
-    font-size: 12px;
-    padding: 5px 6px;
+QToolButton#FxButton {
+    background: #F0F4F8;
+    color: #0076A8;
+    border: 1px solid #CBD2D9;
+    border-radius: 3px;
+    font-family: 'Georgia', serif;
+    font-style: italic;
+    font-weight: 700;
+    font-size: 11px;
+    padding: 1px 5px;
+}
+QToolButton#FxButton:hover {
+    background: #DCEEFF;
+    border-color: #0076A8;
 }
 QPushButton {
     background: #F5F6F7;
     color: #1F2933;
     border: 1px solid #BCCCDC;
     border-radius: 3px;
-    padding: 5px 12px;
+    padding: 4px 11px;
 }
 QPushButton:hover {
     background: #DCEEFF;
@@ -231,19 +254,19 @@ QPushButton#PrimaryBtn:hover {
     background: #005B82;
 }
 QStatusBar {
-    background: #E8ECEF;
+    background: #ECEFF2;
     color: #334E68;
-    border-top: 1px solid #CBD2D9;
+    border-top: 1px solid #CFD5DC;
     font-size: 11px;
 }
 QSplitter::handle {
-    background: #D4D7DC;
+    background: #D4D8DD;
 }
 """
 
 MATLAB_DARK_QSS = """
 QMainWindow, QDialog {
-    background: #1B1E23;
+    background: #181B20;
     color: #E6EDF3;
     font-family: 'Segoe UI', 'Helvetica Neue', Arial, sans-serif;
     font-size: 12px;
@@ -253,155 +276,181 @@ QWidget {
     font-size: 12px;
     color: #E6EDF3;
 }
-QWidget#QatBar {
-    background: #0D3B56;
+QWidget#TopHeaderStrip {
+    background: #0B354E;
     color: #FFFFFF;
 }
-QWidget#QatBar QLabel {
+QWidget#TopHeaderStrip QLabel {
     color: #FFFFFF;
-    font-weight: 600;
 }
-QWidget#QatBar QToolButton {
+QWidget#TopHeaderStrip QToolButton {
     color: #E6EDF3;
     background: transparent;
     border: 1px solid transparent;
     border-radius: 3px;
     padding: 3px 6px;
 }
-QWidget#QatBar QToolButton:hover {
+QWidget#TopHeaderStrip QToolButton:hover {
     background: rgba(255, 255, 255, 0.14);
 }
-QWidget#QatBar QLineEdit {
-    background: #141920;
+QWidget#TopHeaderStrip QLineEdit#DocSearch {
+    background: #12171D;
     color: #E6EDF3;
-    border: 1px solid #2D5A7B;
-    border-radius: 3px;
-    padding: 3px 8px;
+    border: 1px solid #2A5B7A;
+    border-radius: 12px;
+    padding: 3px 12px;
+    font-size: 11px;
+}
+QTabWidget#Toolstrip {
+    background: #0B354E;
 }
 QTabWidget#Toolstrip::pane {
     border: 0;
-    border-bottom: 1px solid #2F3540;
-    background: #23272F;
+    border-bottom: 1px solid #2D333B;
+    background: #22272E;
 }
 QTabWidget#Toolstrip > QTabBar {
-    background: #0D3B56;
+    background: #0B354E;
+    qproperty-drawBase: 0;
 }
 QTabWidget#Toolstrip > QTabBar::tab {
     background: transparent;
     color: #B9D9EB;
     font-weight: 600;
     font-size: 11px;
-    letter-spacing: 0.4px;
+    letter-spacing: 0.5px;
     padding: 6px 16px;
     margin-right: 2px;
     border-top-left-radius: 3px;
     border-top-right-radius: 3px;
 }
 QTabWidget#Toolstrip > QTabBar::tab:selected {
-    background: #23272F;
+    background: #22272E;
     color: #58B8F0;
 }
 QFrame.RibbonSection {
     border: 0;
-    border-right: 1px solid #353B45;
+    border-right: 1px solid #353C46;
     background: transparent;
-    padding: 2px 6px;
+    padding: 1px 6px;
 }
 QLabel.RibbonSectionTitle {
     color: #8B949E;
     font-size: 10px;
     font-weight: 600;
+    letter-spacing: 0.5px;
 }
 QToolButton.RibbonLarge, QToolButton.RibbonSmall {
     background: transparent;
     border: 1px solid transparent;
     border-radius: 3px;
-    padding: 4px 8px;
+    padding: 3px 7px;
     color: #E6EDF3;
     font-size: 11px;
 }
 QToolButton.RibbonLarge:hover, QToolButton.RibbonSmall:hover {
-    background: #2D3846;
+    background: #2C3643;
     border-color: #4682B4;
 }
 QToolButton.RibbonLarge:disabled, QToolButton.RibbonSmall:disabled {
     color: #626C78;
 }
 QFrame#AddressBar {
-    background: #20242B;
-    border-bottom: 1px solid #323842;
-    padding: 3px 6px;
+    background: #1D2128;
+    border-bottom: 1px solid #30363D;
+    padding: 2px 6px;
+}
+QToolButton.BreadcrumbChip {
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 2px;
+    padding: 2px 5px;
+    color: #D0D7DE;
+    font-size: 11px;
+}
+QToolButton.BreadcrumbChip:hover {
+    background: #2B3645;
+    border-color: #4682B4;
 }
 QLineEdit {
-    background: #16191E;
+    background: #14171C;
     color: #E6EDF3;
     border: 1px solid #3B424D;
     border-radius: 2px;
-    padding: 4px 6px;
+    padding: 3px 6px;
 }
 QLineEdit:focus {
     border-color: #4CA6E0;
 }
 QDockWidget::title {
-    background: #272C34;
-    color: #E6EDF3;
-    padding: 5px 8px;
-    border-bottom: 1px solid #353B45;
+    background: #252A32;
+    color: #D0D7DE;
+    padding: 4px 8px;
+    border-bottom: 1px solid #333A44;
+    font-size: 11px;
 }
 QTabWidget#CenterTabs::pane {
-    border: 1px solid #323842;
-    background: #181B20;
+    border: 1px solid #30363D;
+    background: #14171C;
 }
 QTabWidget#CenterTabs > QTabBar::tab {
-    background: #23272F;
+    background: #22272E;
     color: #9DA7B3;
-    padding: 6px 12px;
-    border: 1px solid #323842;
+    padding: 5px 12px;
+    border: 1px solid #30363D;
     border-bottom: 0;
-    margin-right: 2px;
+    margin-right: 1px;
+    font-size: 11px;
 }
 QTabWidget#CenterTabs > QTabBar::tab:selected {
-    background: #181B20;
+    background: #14171C;
     color: #58B8F0;
     font-weight: 600;
     border-top: 2px solid #4CA6E0;
 }
 QTreeWidget, QTreeView, QTableWidget, QListWidget {
-    background: #181B20;
-    alternate-background-color: #1E2229;
+    background: #14171C;
+    alternate-background-color: #1A1F26;
     color: #E6EDF3;
-    border: 1px solid #30363D;
-    gridline-color: #2A3038;
+    border: 0;
+    gridline-color: #262C34;
     selection-background-color: #1F4D73;
     selection-color: #FFFFFF;
 }
 QHeaderView::section {
-    background: #252A32;
+    background: #22272E;
     color: #C9D1D9;
     border: 0;
-    border-right: 1px solid #353B45;
-    border-bottom: 1px solid #353B45;
-    padding: 4px 6px;
+    border-right: 1px solid #333A44;
+    border-bottom: 1px solid #333A44;
+    padding: 3px 6px;
     font-weight: 600;
     font-size: 11px;
 }
-QPlainTextEdit#CommandOutput, QLineEdit#CommandInput {
-    background: #14171C;
+QTextEdit#CommandConsole {
+    background: #12151A;
     color: #E6EDF3;
     border: 0;
     font-family: 'Cascadia Code', 'Consolas', 'Courier New', monospace;
     font-size: 12px;
 }
-QLineEdit#CommandInput {
-    border-top: 1px solid #2D333B;
-    padding: 5px 6px;
+QToolButton#FxButton {
+    background: #22272E;
+    color: #58B8F0;
+    border: 1px solid #3B424D;
+    border-radius: 3px;
+    font-family: 'Georgia', serif;
+    font-style: italic;
+    font-weight: 700;
+    font-size: 11px;
+    padding: 1px 5px;
 }
 QPushButton {
-    background: #2B313B;
+    background: #2A303A;
     color: #E6EDF3;
     border: 1px solid #3F4754;
     border-radius: 3px;
-    padding: 5px 12px;
+    padding: 4px 11px;
 }
 QPushButton:hover {
     background: #364152;
@@ -414,7 +463,7 @@ QPushButton#PrimaryBtn {
     font-weight: 600;
 }
 QStatusBar {
-    background: #20242B;
+    background: #1E2229;
     color: #9DA7B3;
     border-top: 1px solid #30363D;
     font-size: 11px;
@@ -431,42 +480,43 @@ _SVG_ICONS: dict[str, str] = {
         <stop offset="0%" stop-color="#E65100"/><stop offset="55%" stop-color="#0076A8"/><stop offset="100%" stop-color="#00A8E8"/>
       </linearGradient></defs>
       <rect x="2" y="2" width="28" height="28" rx="6" fill="url(#g)"/>
-      <path d="M6 22 L12 14 L16 18 L22 9 L26 22 Z" fill="#FFFFFF" opacity="0.92"/>
+      <path d="M6 22 L12 14 L16 18 L22 9 L26 22 Z" fill="#FFFFFF" opacity="0.94"/>
     </svg>""",
-    "new_script": """<svg viewBox="0 0 24 24" fill="none" stroke="#0076A8" stroke-width="1.8">
+    "new_script": """<svg viewBox="0 0 24 24" fill="none" stroke="#0076A8" stroke-width="1.7">
       <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" fill="#EBF6FC"/>
-      <polyline points="14 2 14 8 20 8"/><path d="M12 11v6M9 14h6" stroke="#2E7D32" stroke-width="2"/>
+      <polyline points="14 2 14 8 20 8"/><path d="M12 11v6M9 14h6" stroke="#2E9E44" stroke-width="2"/>
     </svg>""",
-    "live_script": """<svg viewBox="0 0 24 24" fill="none" stroke="#0076A8" stroke-width="1.8">
-      <rect x="3" y="3" width="18" height="18" rx="2" fill="#FFF8E1" stroke="#E65100"/>
-      <path d="M7 8h10M7 12h6M7 16h8" stroke="#E65100"/><circle cx="17" cy="14" r="2.2" fill="#0076A8" stroke="none"/>
+    "live_script": """<svg viewBox="0 0 24 24" fill="none" stroke-width="1.7">
+      <rect x="3" y="3" width="18" height="18" rx="2" fill="#FFF8E1" stroke="#D95319"/>
+      <path d="M7 8h10M7 12h6M7 16h8" stroke="#D95319"/><circle cx="17" cy="14" r="2.3" fill="#0076A8"/>
     </svg>""",
-    "open": """<svg viewBox="0 0 24 24" fill="none" stroke="#C87A00" stroke-width="1.8">
-      <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" fill="#FFE8A3"/>
+    "open": """<svg viewBox="0 0 24 24" fill="none" stroke="#B7791F" stroke-width="1.7">
+      <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" fill="#FDE68A"/>
     </svg>""",
-    "save": """<svg viewBox="0 0 24 24" fill="none" stroke="#0076A8" stroke-width="1.8">
+    "save": """<svg viewBox="0 0 24 24" fill="none" stroke="#0076A8" stroke-width="1.7">
       <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" fill="#E3F2FD"/>
       <rect x="7" y="13" width="10" height="8" fill="#FFFFFF"/><rect x="7" y="3" width="8" height="5" fill="#0076A8"/>
     </svg>""",
-    "simulink": """<svg viewBox="0 0 24 24" fill="none" stroke="#005B82" stroke-width="1.6">
-      <rect x="2" y="4" width="8" height="6" rx="1.2" fill="#D95319" stroke="#9A3408"/>
-      <rect x="14" y="4" width="8" height="6" rx="1.2" fill="#0072BD" stroke="#004C7E"/>
-      <rect x="8" y="14" width="8" height="6" rx="1.2" fill="#77AC30" stroke="#4F741D"/>
-      <path d="M10 7h4M18 10v7h-2M6 10v7h2" stroke="#1F2933" stroke-width="1.7"/>
+    "simulink": """<svg viewBox="0 0 24 24" fill="none" stroke-width="1.5">
+      <rect x="2" y="3.5" width="8" height="6" rx="1.2" fill="#D95319" stroke="#9A3408"/>
+      <rect x="14" y="3.5" width="8" height="6" rx="1.2" fill="#0072BD" stroke="#004C7E"/>
+      <rect x="8" y="14.5" width="8" height="6" rx="1.2" fill="#77AC30" stroke="#4F741D"/>
+      <path d="M10 6.5h4M18 9.5v8h-2M6 9.5v8h2" stroke="#1F2933" stroke-width="1.6"/>
     </svg>""",
-    "run": """<svg viewBox="0 0 24 24"><polygon points="6,4 20,12 6,20" fill="#2E9E44" stroke="#1E6F2E" stroke-width="1.3"/></svg>""",
+    "run": """<svg viewBox="0 0 24 24"><polygon points="6,4 20,12 6,20" fill="#2E9E44" stroke="#1E6F2E" stroke-width="1.2"/></svg>""",
     "run_section": """<svg viewBox="0 0 24 24" fill="none">
       <rect x="3" y="4" width="18" height="16" rx="2" fill="#FFF9C4" stroke="#D4A017" stroke-width="1.4"/>
-      <polygon points="9,7.5 17.5,12 9,16.5" fill="#2E9E44"/>
+      <rect x="3" y="4" width="3" height="16" rx="1" fill="#0076A8"/>
+      <polygon points="10,7.5 18,12 10,16.5" fill="#2E9E44"/>
     </svg>""",
-    "stop": """<svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2" fill="#D32F2F" stroke="#8E0000" stroke-width="1.3"/></svg>""",
-    "clear": """<svg viewBox="0 0 24 24" fill="none" stroke="#B71C1C" stroke-width="1.8">
+    "stop": """<svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2" fill="#D32F2F" stroke="#8E0000" stroke-width="1.2"/></svg>""",
+    "clear": """<svg viewBox="0 0 24 24" fill="none" stroke="#B71C1C" stroke-width="1.7">
       <polyline points="3 6 5 6 21 6"/><path d="M8 6V4h8v2M19 6l-1 14H6L5 6" fill="#FFEBEE"/>
     </svg>""",
     "import": """<svg viewBox="0 0 24 24" fill="none" stroke="#0076A8" stroke-width="1.8">
       <path d="M12 3v12m0 0l-4-4m4 4l4-4" stroke-linecap="round"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>
     </svg>""",
-    "plot": """<svg viewBox="0 0 24 24" fill="none" stroke="#0072BD" stroke-width="1.9">
+    "plot": """<svg viewBox="0 0 24 24" fill="none" stroke-width="1.8">
       <path d="M3 3v18h18" stroke="#52606D"/><path d="M4 16 Q9 6 13 13 T21 7" stroke="#0072BD"/>
     </svg>""",
     "bar": """<svg viewBox="0 0 24 24" fill="none">
@@ -474,7 +524,7 @@ _SVG_ICONS: dict[str, str] = {
       <rect x="6" y="11" width="3" height="8" fill="#0072BD"/><rect x="11" y="6" width="3" height="13" fill="#D95319"/><rect x="16" y="9" width="3" height="10" fill="#EDB120"/>
     </svg>""",
     "surf": """<svg viewBox="0 0 24 24" fill="none" stroke="#0072BD" stroke-width="1.5">
-      <path d="M3 16 Q12 4 21 14 L18 20 Q10 12 4 20 Z" fill="#81D4FA" opacity="0.8"/>
+      <path d="M3 16 Q12 4 21 14 L18 20 Q10 12 4 20 Z" fill="#81D4FA" opacity="0.85"/>
       <path d="M6 13 Q12 7 18 12" stroke="#D95319"/>
     </svg>""",
     "bode": """<svg viewBox="0 0 24 24" fill="none" stroke-width="1.8">
@@ -496,6 +546,15 @@ _SVG_ICONS: dict[str, str] = {
       <rect x="3" y="4" width="18" height="16" rx="1.5" fill="#FFFFFF"/>
       <path d="M8 4v16M16 4v16M8 13h8"/>
     </svg>""",
+    "path": """<svg viewBox="0 0 24 24" fill="none" stroke="#0076A8" stroke-width="1.7">
+      <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v2H3V7z" fill="#E1F5FE"/>
+      <path d="M3 11h18v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7z" fill="#FFFFFF"/>
+      <path d="M8 15h8M13 12.5l3 2.5-3 2.5" stroke="#2E9E44" stroke-width="1.8"/>
+    </svg>""",
+    "prefs": """<svg viewBox="0 0 24 24" fill="none" stroke="#486581" stroke-width="1.8">
+      <circle cx="12" cy="12" r="3.5" fill="#E1F5FE"/>
+      <path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1L7 17M17 7l2.1-2.1"/>
+    </svg>""",
     "search": """<svg viewBox="0 0 24 24" fill="none" stroke="#0076A8" stroke-width="2">
       <circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
     </svg>""",
@@ -514,6 +573,13 @@ _SVG_ICONS: dict[str, str] = {
       <path d="M9 1v3M15 1v3M9 20v3M15 20v3M1 9h3M1 15h3M20 9h3M20 15h3" stroke="#0076A8"/>
       <path d="M14.5 9a3.5 3.5 0 1 0 0 6" stroke="#D95319" stroke-width="2.1" stroke-linecap="round"/>
     </svg>""",
+    # Authentic MATLAB Workspace Variable Type Mini-Icons
+    "var_double": """<svg viewBox="0 0 16 16"><rect x="1" y="1" width="14" height="14" rx="2" fill="#2B7BBA"/><path d="M1 6h14M1 10h14M6 1v14M10 1v14" stroke="#FFFFFF" stroke-width="1"/></svg>""",
+    "var_struct": """<svg viewBox="0 0 16 16"><rect x="1" y="1" width="14" height="14" rx="2" fill="#7E57C2"/><rect x="3" y="3" width="4" height="3" fill="#FFF"/><rect x="9" y="3" width="4" height="3" fill="#FFF"/><rect x="3" y="9" width="10" height="4" fill="#E1BEE7"/></svg>""",
+    "var_cell": """<svg viewBox="0 0 16 16"><rect x="1" y="1" width="14" height="14" rx="2" fill="#E67E22"/><text x="8" y="12" text-anchor="middle" fill="#FFF" font-size="11" font-weight="bold">{}</text></svg>""",
+    "var_char": """<svg viewBox="0 0 16 16"><rect x="1" y="1" width="14" height="14" rx="2" fill="#2E9E44"/><text x="8" y="11.5" text-anchor="middle" fill="#FFF" font-size="9" font-weight="bold">ab</text></svg>""",
+    "var_logical": """<svg viewBox="0 0 16 16"><rect x="1" y="1" width="14" height="14" rx="2" fill="#00897B"/><polyline points="4,8.5 7,11.5 12,4.5" fill="none" stroke="#FFF" stroke-width="2"/></svg>""",
+    "var_func": """<svg viewBox="0 0 16 16"><rect x="1" y="1" width="14" height="14" rx="2" fill="#546E7A"/><text x="8" y="11.5" text-anchor="middle" fill="#FFF" font-size="10" font-weight="bold">@</text></svg>""",
 }
 
 
@@ -528,3 +594,20 @@ def make_icon(name: str, size: int = 24) -> QIcon:
     renderer.render(painter)
     painter.end()
     return QIcon(pix)
+
+
+def variable_type_icon(var_class: str) -> QIcon:
+    cls = (var_class or "").lower()
+    if cls in ("double", "single", "int8", "int16", "int32", "int64", "uint8", "uint16", "uint32", "uint64"):
+        return make_icon("var_double", 14)
+    if cls == "struct":
+        return make_icon("var_struct", 14)
+    if cls == "cell":
+        return make_icon("var_cell", 14)
+    if cls in ("char", "string"):
+        return make_icon("var_char", 14)
+    if cls == "logical":
+        return make_icon("var_logical", 14)
+    if cls == "function_handle":
+        return make_icon("var_func", 14)
+    return make_icon("var_struct", 14)

@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Embedded OctaLink (Simulink-style) workbench with bidirectional Octave Workspace sync.
+"""Authentic Simulink Start Page & Seamless Embedded Simulink Editor (backed by unmodified OctaLink).
 
-Embeds the unmodified `vendor/octalink` OctaLinkMainWindow directly inside OctaLab's
-Qt workspace without forking or patching OctaLink.
+Design:
+- Page 0: Simulink Start Page card gallery (Blank Model + categorized control/thermal/nonlinear templates)
+- Page 1: Unmodified OctaLinkMainWindow stripped of redundant menuBar/quick-toolbar chrome when docked,
+          giving a crisp single-ribbon Simulink canvas with automatic `out` Workspace sync on Run.
 """
 
 from __future__ import annotations
@@ -15,21 +17,83 @@ from typing import Any
 
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import (
-    QComboBox,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QMessageBox,
     QPushButton,
+    QScrollArea,
+    QStackedWidget,
+    QToolBar,
     QVBoxLayout,
     QWidget,
 )
 
 from octalab.discovery import find_octalink_dir
+from octalab.ui.theme import make_icon
+
+
+_START_TEMPLATES: tuple[tuple[str, str, str, str], ...] = (
+    ("Blank Model", "", "Create a new empty block diagram", "simulink"),
+    ("DC Motor Control", "mwe_dc_motor", "Armature-controlled DC motor with coupled electrical/mechanical dynamics", "bode"),
+    ("Cruise Control (PI)", "mwe_cruise_pi", "Closed-loop vehicle speed regulation with Vehicle subsystem", "plot"),
+    ("Inverted Pendulum", "mwe_inverted_pendulum", "Nonlinear cart-pendulum dynamics with impulse response", "curve"),
+    ("Aircraft Pitch LQR", "mwe_aircraft_pitch_lqr", "Full-state State-Space plant with Matrix LQR feedback", "bode"),
+    ("House Heating Thermal", "mwe_house_heating", "Relay thermostat + heater/house subsystems over 48 hours", "signal"),
+    ("Van der Pol Oscillator", "mwe_van_der_pol", "Nonlinear limit-cycle oscillator with editable damping", "plot"),
+    ("Digital Motor (Stiff)", "mwe_motor_position_digital", "Discrete Zero-Pole controller + ZOH on implicit SDIRK4", "signal"),
+    ("Adaptive Cruise (ACC)", "robotics_acc_adaptive_cruise", "Multi-loop spacing & velocity control for autonomous driving", "simulink"),
+)
+
+
+class _TemplateCard(QFrame):
+    clicked = pyqtSignal(str)
+
+    def __init__(self, title: str, model_key: str, subtitle: str, icon_name: str, parent=None) -> None:
+        super().__init__(parent)
+        self._model_key = model_key
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFixedSize(240, 118)
+        self.setStyleSheet(
+            """
+            _TemplateCard {
+                background: #FFFFFF;
+                border: 1px solid #D0D7DE;
+                border-radius: 6px;
+            }
+            _TemplateCard:hover {
+                border: 2px solid #0076A8;
+                background: #F4FAFF;
+            }
+            """
+        )
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(12, 10, 12, 10)
+        lay.setSpacing(4)
+
+        top = QHBoxLayout()
+        ico = QLabel()
+        ico.setPixmap(make_icon(icon_name, 26).pixmap(26, 26))
+        top.addWidget(ico)
+        ttl = QLabel(f"<b>{title}</b>")
+        ttl.setStyleSheet("color: #102A43; font-size: 12px;")
+        top.addWidget(ttl, 1)
+        lay.addLayout(top)
+
+        desc = QLabel(subtitle)
+        desc.setWordWrap(True)
+        desc.setStyleSheet("color: #52606D; font-size: 11px;")
+        lay.addWidget(desc, 1)
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit(self._model_key)
+        super().mousePressEvent(event)
 
 
 class SimulinkPanel(QWidget):
-    """Hosts unmodified OctaLink inside OctaLab + MATLAB/Simulink Workspace sync bar."""
+    """Unified Simulink Start Page + Embedded Block Diagram Editor with auto MATLAB Workspace sync."""
 
     octave_command_requested = pyqtSignal(str)
     status_message = pyqtSignal(str)
@@ -40,69 +104,98 @@ class SimulinkPanel(QWidget):
         self.octalink_dir = find_octalink_dir()
         self.octalink_win: Any = None
         self._undocked = False
+        self._auto_sync_out = True
+        self._hidden_toolbars: list[QToolBar] = []
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
 
-        # MATLAB/Simulink Integration Bridge Bar
-        bar_frame = QFrame()
-        bar_frame.setStyleSheet(
-            "QFrame { background: #EBF4FA; border-bottom: 1px solid #B8D4E8; padding: 3px 6px; }"
-        )
-        bar = QHBoxLayout(bar_frame)
-        bar.setContentsMargins(6, 3, 6, 3)
-        bar.setSpacing(6)
+        self.stack = QStackedWidget()
+        self.stack.addWidget(self._build_start_page())
 
-        lbl = QLabel("<b>Simulink (OctaLink)</b>")
-        lbl.setStyleSheet("color: #005B82;")
-        bar.addWidget(lbl)
-
-        self.examples_combo = QComboBox()
-        self.examples_combo.setMinimumWidth(230)
-        self.examples_combo.addItem("Quick Open Example Model...", "")
-        self._populate_examples()
-        self.examples_combo.currentIndexChanged.connect(self._on_example_picked)
-        bar.addWidget(self.examples_combo)
-
-        self.btn_pull = QPushButton("Pull Signals → Octave (out)")
-        self.btn_pull.setToolTip("Copy the latest OctaLink Scope simulation results into the live GNU Octave workspace as `out`.")
-        self.btn_pull.clicked.connect(self.pull_results_to_octave)
-        bar.addWidget(self.btn_pull)
-
-        self.btn_sim_cmd = QPushButton("Run via sim() in Command Window")
-        self.btn_sim_cmd.setToolTip("Execute `out = sim('<model>')` directly in the MATLAB/Octave Command Window.")
-        self.btn_sim_cmd.clicked.connect(self.run_via_octave_sim_cmd)
-        bar.addWidget(self.btn_sim_cmd)
-
-        bar.addStretch()
-
-        self.btn_undock = QPushButton("Undock Window")
-        self.btn_undock.clicked.connect(self.toggle_undock)
-        bar.addWidget(self.btn_undock)
-
-        lay.addWidget(bar_frame)
-
-        self._host_layout = QVBoxLayout()
+        self._editor_host = QWidget()
+        self._host_layout = QVBoxLayout(self._editor_host)
         self._host_layout.setContentsMargins(0, 0, 0, 0)
-        lay.addLayout(self._host_layout, 1)
+        self._host_layout.setSpacing(0)
+        self.stack.addWidget(self._editor_host)
 
+        lay.addWidget(self.stack, 1)
         self._mount_octalink()
 
-    def _populate_examples(self) -> None:
-        if not self.octalink_dir:
-            return
-        ex_dir = self.octalink_dir / "examples"
-        if not ex_dir.is_dir():
-            return
-        for p in sorted(ex_dir.glob("*.json")):
-            label = p.stem.replace("mwe_", "MWE: ").replace("robotics_", "Robotics: ").replace("_", " ").title()
-            self.examples_combo.addItem(label, str(p))
+    def _build_start_page(self) -> QWidget:
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setStyleSheet("QScrollArea { background: #F6F8FA; }")
+
+        page = QWidget()
+        page.setStyleSheet("background: #F6F8FA;")
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(28, 22, 28, 24)
+        lay.setSpacing(14)
+
+        hdr = QHBoxLayout()
+        ico = QLabel()
+        ico.setPixmap(make_icon("simulink", 36).pixmap(36, 36))
+        hdr.addWidget(ico)
+        title_col = QVBoxLayout()
+        t = QLabel("<span style='font-size:20px; font-weight:700; color:#102A43;'>Simulink Start Page</span>")
+        sub = QLabel("Create a new block diagram or open a ready-to-simulate control, thermal, or nonlinear model.")
+        sub.setStyleSheet("color: #52606D; font-size: 12px;")
+        title_col.addWidget(t)
+        title_col.addWidget(sub)
+        hdr.addLayout(title_col, 1)
+
+        btn_resume = QPushButton("Open Current Diagram →")
+        btn_resume.setStyleSheet(
+            "QPushButton { background: #0076A8; color: #FFFFFF; border: 1px solid #005B82; "
+            "border-radius: 4px; padding: 6px 14px; font-weight: 600; } "
+            "QPushButton:hover { background: #005B82; }"
+        )
+        btn_resume.clicked.connect(lambda: self.stack.setCurrentIndex(1))
+        hdr.addWidget(btn_resume)
+        lay.addLayout(hdr)
+
+        grid = QGridLayout()
+        grid.setSpacing(14)
+        for idx, (title, key, desc, icon_name) in enumerate(_START_TEMPLATES):
+            card = _TemplateCard(title, key, desc, icon_name)
+            card.clicked.connect(self._on_template_clicked)
+            grid.addWidget(card, idx // 3, idx % 3)
+        lay.addLayout(grid)
+        lay.addStretch()
+
+        scroll.setWidget(page)
+        return scroll
+
+    def show_start_page(self) -> None:
+        self.stack.setCurrentIndex(0)
+
+    def show_editor(self) -> None:
+        self.stack.setCurrentIndex(1)
+        if self.octalink_win:
+            QTimer.singleShot(120, self.octalink_win.fit_diagram)
+
+    def _on_template_clicked(self, model_key: str) -> None:
+        if not model_key:
+            self.new_blank_model()
+        else:
+            self.open_model(model_key)
+
+    def new_blank_model(self) -> None:
+        self.stack.setCurrentIndex(1)
+        if self.octalink_win and hasattr(self.octalink_win, "new_model"):
+            try:
+                self.octalink_win.new_model()
+            except Exception:
+                pass
+            QTimer.singleShot(120, self.octalink_win.fit_diagram)
 
     def _mount_octalink(self) -> None:
         if not self.octalink_dir:
             err = QLabel(
-                "OctaLink submodule not found at vendor/octalink.\n"
+                "Simulink engine submodule not found at vendor/octalink.\n"
                 "Run: git submodule update --init"
             )
             err.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -120,12 +213,46 @@ class SimulinkPanel(QWidget):
             win.setWindowFlags(Qt.WindowType.Widget)
             if self.octave_executable:
                 win.octave_executable = self.octave_executable
+
+            # Hide redundant internal MenuBar & Quick ToolBar when docked inside OctaLab
+            # so the user sees ONE clean Simulink Toolstrip + full block canvas.
+            self._apply_docked_chrome(win, docked=True)
+
+            # Hook simulation_result so every Run automatically updates MATLAB Workspace `out`
+            orig_sim_result = win.simulation_result
+
+            def _wrapped_sim_result(results, _orig=orig_sim_result):
+                _orig(results)
+                if self._auto_sync_out:
+                    self.pull_results_to_octave(silent=True)
+
+            win.simulation_result = _wrapped_sim_result
+
             self.octalink_win = win
             self._host_layout.addWidget(win, 1)
         except Exception as exc:
-            err = QLabel(f"Could not embed OctaLink: {exc}")
+            err = QLabel(f"Could not load Simulink engine: {exc}")
             err.setAlignment(Qt.AlignmentFlag.AlignCenter)
             self._host_layout.addWidget(err)
+
+    def _apply_docked_chrome(self, win: Any, docked: bool) -> None:
+        try:
+            mb = win.menuBar()
+            if mb:
+                mb.setVisible(not docked)
+        except Exception:
+            pass
+        if docked:
+            self._hidden_toolbars.clear()
+            for tb in win.findChildren(QToolBar):
+                # Keep the toolbar hosting OctaLink's Simulation/Modeling ribbon; hide the redundant quick bar
+                if getattr(win, "ribbon", None) is not None and tb.isAncestorOf(win.ribbon):
+                    continue
+                tb.setVisible(False)
+                self._hidden_toolbars.append(tb)
+        else:
+            for tb in self._hidden_toolbars:
+                tb.setVisible(True)
 
     def open_model(self, model_spec: str | Path) -> bool:
         if not self.octalink_win:
@@ -143,26 +270,20 @@ class SimulinkPanel(QWidget):
                     target = cand.resolve()
                     break
         if not target:
-            self.status_message.emit(f"Simulink model not found: {model_spec}")
+            self.status_message.emit(f"Model not found: {model_spec}")
             return False
         try:
+            self.stack.setCurrentIndex(1)
             self.octalink_win.load_model_from_file(str(target))
             self.octalink_win.fit_diagram()
-            # Re-fit once Qt completes layout pass on the embedded tab viewport
             QTimer.singleShot(150, self.octalink_win.fit_diagram)
-            self.status_message.emit(f"Opened Simulink model: {target.name}")
+            self.status_message.emit(f"Opened {target.stem}")
             return True
         except Exception as exc:
-            self.status_message.emit(f"Failed to open model: {exc}")
+            self.status_message.emit(f"Could not open model: {exc}")
             return False
 
-    def _on_example_picked(self, index: int) -> None:
-        path = self.examples_combo.itemData(index)
-        if path:
-            self.open_model(path)
-
     def push_workspace_variables(self, variables: list[dict[str, Any]]) -> int:
-        """Push scalar/vector Octave Workspace variables into OctaLink's Model Workspace."""
         if not self.octalink_win or not hasattr(self.octalink_win, "root_scene"):
             return 0
         scene = self.octalink_win.root_scene
@@ -181,21 +302,21 @@ class SimulinkPanel(QWidget):
                 ws[name] = preview
                 pushed += 1
         if pushed and hasattr(self.octalink_win, "log"):
-            self.octalink_win.log(f"Synced {pushed} variable(s) from OctaLab MATLAB Workspace.")
-        self.status_message.emit(f"Pushed {pushed} variable(s) into Simulink Model Workspace.")
+            self.octalink_win.log(f"Synced {pushed} variable(s) from Base Workspace.")
+        self.status_message.emit(f"Synced {pushed} variable(s) to Model Workspace.")
         return pushed
 
-    def pull_results_to_octave(self) -> None:
-        """Export OctaLink's latest simulated Scope signals directly into Octave's `out` struct."""
+    def pull_results_to_octave(self, silent: bool = False) -> None:
         if not self.octalink_win:
             return
         last = getattr(self.octalink_win, "_last_csv", None)
         if not last:
-            QMessageBox.information(
-                self,
-                "No Simulation Results",
-                "Run a simulation in Simulink (OctaLink) first, then click Pull Signals → Octave.",
-            )
+            if not silent:
+                QMessageBox.information(
+                    self,
+                    "No Simulation Output",
+                    "Run the Simulink model first to populate simulation output `out`.",
+                )
             return
         import numpy as np
 
@@ -229,46 +350,26 @@ class SimulinkPanel(QWidget):
             return
 
         n = min(len(tout), *(len(c) for c in cols))
+        model_name = Path(self.octalink_win.file_path).stem if self.octalink_win.file_path else "untitled"
         payload = {
             "tout": tout[:n],
             "yout": [[c[i] for c in cols] for i in range(n)],
             "signals": {k: v[:n] for k, v in signals.items()},
+            "ModelName": model_name,
         }
-        # Write via temp JSON and decode cleanly inside Octave
         tmp = Path.home() / ".octalab_pull_tmp.json"
-        if self.octalink_win.file_path:
-            model_name = Path(self.octalink_win.file_path).stem
-        else:
-            model_name = "untitled"
-        payload["ModelName"] = model_name
         tmp.write_text(json.dumps(payload), encoding="utf-8")
         p_oct = str(tmp).replace("\\", "/").replace("'", "''")
         code = (
-            f"__tmp__ = jsondecode(fileread('{p_oct}')); "
-            "out = struct('tout', __tmp__.tout(:), 'yout', __tmp__.yout, "
-            "'signals', __tmp__.signals, 'ModelName', __tmp__.ModelName); "
-            f"clear __tmp__; delete('{p_oct}'); "
-            "fprintf('Pulled Simulink results into workspace variable `out` (%d samples, %d channel(s)).\\n', "
-            "numel(out.tout), columns(out.yout));"
+            f"__octalab_tmp__ = jsondecode(fileread('{p_oct}')); "
+            "out = struct('tout', __octalab_tmp__.tout(:), 'yout', __octalab_tmp__.yout, "
+            "'signals', __octalab_tmp__.signals, 'ModelName', __octalab_tmp__.ModelName); "
+            f"clear __octalab_tmp__; delete('{p_oct}');"
         )
         self.octave_command_requested.emit(code)
 
-    def run_via_octave_sim_cmd(self) -> None:
-        if not self.octalink_win:
-            return
-        fp = getattr(self.octalink_win, "file_path", None)
-        if not fp:
-            self.octave_command_requested.emit(
-                "out = sim('mwe_dc_motor'); figure('Name', 'Simulink Output'); plot(out.tout, out.yout); grid on; title(out.ModelName);"
-            )
-            return
-        p_oct = str(Path(fp).resolve()).replace("\\", "/").replace("'", "''")
-        self.octave_command_requested.emit(
-            f"out = sim('{p_oct}'); figure('Name', out.ModelName); plot(out.tout, out.yout); grid on; "
-            "xlabel('Time (s)'); ylabel('Output'); title(strrep(out.ModelName, '_', ' '));"
-        )
-
     def run_active_model(self) -> None:
+        self.stack.setCurrentIndex(1)
         if self.octalink_win and hasattr(self.octalink_win, "on_run_clicked"):
             self.octalink_win.on_run_clicked()
 
@@ -278,16 +379,17 @@ class SimulinkPanel(QWidget):
         if not self._undocked:
             self._host_layout.removeWidget(self.octalink_win)
             self.octalink_win.setParent(None)
+            self._apply_docked_chrome(self.octalink_win, docked=False)
             self.octalink_win.setWindowFlags(Qt.WindowType.Window)
-            self.octalink_win.setWindowTitle("Simulink (OctaLink) — OctaLab")
-            self.octalink_win.resize(1240, 780)
+            self.octalink_win.setWindowTitle("Simulink")
+            self.octalink_win.resize(1280, 800)
             self.octalink_win.show()
             self._undocked = True
-            self.btn_undock.setText("Dock Back into OctaLab")
         else:
             self.octalink_win.hide()
+            self._apply_docked_chrome(self.octalink_win, docked=True)
             self.octalink_win.setWindowFlags(Qt.WindowType.Widget)
             self._host_layout.addWidget(self.octalink_win, 1)
             self.octalink_win.show()
+            self.stack.setCurrentIndex(1)
             self._undocked = False
-            self.btn_undock.setText("Undock Window")

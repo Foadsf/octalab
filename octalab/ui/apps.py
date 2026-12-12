@@ -662,3 +662,116 @@ class OctcCompilerDialog(QDialog):
     def _open_generated_c(self) -> None:
         if self._last_output and Path(self._last_output).is_file():
             self.open_file_requested.emit(Path(self._last_output))
+
+
+class SetPathDialog(QDialog):
+    """Authentic MATLAB Set Path (`pathtool`) dialog synced live with Octave's search path."""
+
+    command_requested = pyqtSignal(str)
+
+    def __init__(self, initial_dirs: list[str] | None = None, parent=None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Set Path")
+        self.resize(620, 420)
+
+        lay = QHBoxLayout(self)
+
+        left = QVBoxLayout()
+        for label, fn in (
+            ("Add Folder...", self._add_folder),
+            ("Add with Subfolders...", self._add_subfolders),
+            ("Remove", self._remove_selected),
+            ("Save Path", self._save_path),
+        ):
+            b = QPushButton(label)
+            b.clicked.connect(fn)
+            left.addWidget(b)
+        left.addStretch()
+        b_close = QPushButton("Close")
+        b_close.clicked.connect(self.close)
+        left.addWidget(b_close)
+        lay.addLayout(left)
+
+        right = QVBoxLayout()
+        right.addWidget(QLabel("<b>Search Path:</b>"))
+        self.list_w = QListWidget()
+        for d in initial_dirs or []:
+            self.list_w.addItem(d)
+        right.addWidget(self.list_w, 1)
+        lay.addLayout(right, 1)
+
+    def _add_folder(self) -> None:
+        d = QFileDialog.getExistingDirectory(self, "Add Folder to Search Path")
+        if d:
+            p = d.replace("\\", "/").replace("'", "''")
+            self.list_w.insertItem(0, d)
+            self.command_requested.emit(f"addpath('{p}');")
+
+    def _add_subfolders(self) -> None:
+        d = QFileDialog.getExistingDirectory(self, "Add Folder with Subfolders")
+        if d:
+            p = d.replace("\\", "/").replace("'", "''")
+            self.list_w.insertItem(0, f"{d} (with subfolders)")
+            self.command_requested.emit(f"addpath(genpath('{p}'));")
+
+    def _remove_selected(self) -> None:
+        it = self.list_w.currentItem()
+        if not it:
+            return
+        p = it.text().split(" (with", 1)[0].replace("\\", "/").replace("'", "''")
+        self.list_w.takeItem(self.list_w.row(it))
+        self.command_requested.emit(f"rmpath('{p}');")
+
+    def _save_path(self) -> None:
+        self.command_requested.emit("savepath();")
+
+
+class PreferencesDialog(QDialog):
+    """Authentic MATLAB Preferences dialog (Theme, Font Size, Simulink Auto-Sync)."""
+
+    settings_applied = pyqtSignal(dict)
+
+    def __init__(self, current_settings: dict[str, Any], parent=None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Preferences")
+        self.resize(440, 260)
+
+        lay = QVBoxLayout(self)
+        form = QFormLayout()
+
+        self.theme_combo = QComboBox()
+        self.theme_combo.addItem("Light (MATLAB R2024b)", False)
+        self.theme_combo.addItem("Dark (MATLAB R2025a)", True)
+        self.theme_combo.setCurrentIndex(1 if current_settings.get("dark_theme") else 0)
+        form.addRow("Desktop Theme:", self.theme_combo)
+
+        self.font_spin = QSpinBox()
+        self.font_spin.setRange(8, 20)
+        self.font_spin.setValue(int(current_settings.get("editor_font_size", 10)))
+        form.addRow("Editor / Console Font Size:", self.font_spin)
+
+        self.chk_autosync = QCheckBox("Automatically populate `out` in Base Workspace on Simulink Run")
+        self.chk_autosync.setChecked(bool(current_settings.get("simulink_auto_sync", True)))
+        form.addRow("Simulink:", self.chk_autosync)
+
+        lay.addLayout(form)
+        lay.addStretch()
+
+        btns = QHBoxLayout()
+        btns.addStretch()
+        b_ok = QPushButton("OK")
+        b_ok.setObjectName("PrimaryBtn")
+        b_cancel = QPushButton("Cancel")
+        b_ok.clicked.connect(self._apply)
+        b_cancel.clicked.connect(self.reject)
+        btns.addWidget(b_ok)
+        btns.addWidget(b_cancel)
+        lay.addLayout(btns)
+
+    def _apply(self) -> None:
+        self.settings_applied.emit({
+            "dark_theme": bool(self.theme_combo.currentData()),
+            "editor_font_size": int(self.font_spin.value()),
+            "simulink_auto_sync": bool(self.chk_autosync.isChecked()),
+        })
+        self.accept()

@@ -190,7 +190,74 @@ class MatlabCodeEditor(QPlainTextEdit):
         self.document().modificationChanged.connect(self.modified_changed.emit)
 
         self._update_gutter_width(0)
+        self._build_code_analyzer_badge()
+        self.textChanged.connect(self._run_code_analyzer)
         self.apply_theme(dark)
+        self._run_code_analyzer()
+
+    def _build_code_analyzer_badge(self) -> None:
+        self._analyzer_btn = QPushButton("✓", self)
+        self._analyzer_btn.setFixedSize(22, 22)
+        self._analyzer_btn.setToolTip("Code Analyzer: No warnings or errors found.")
+        self._analyzer_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._analyzer_btn.setStyleSheet(
+            "QPushButton { background: #2E9E44; color: #FFFFFF; border: 0; border-radius: 3px; font-weight: 700; font-size: 11px; }"
+        )
+        self._analyzer_warnings: list[tuple[int, str]] = []
+        self._analyzer_btn.clicked.connect(self._jump_next_warning)
+
+    def analyze_code(self) -> list[tuple[int, str]]:
+        """Lightweight MATLAB m-lint style static analyzer."""
+        warnings: list[tuple[int, str]] = []
+        lines = self.toPlainText().splitlines()
+        depth = 0
+        open_kw = re.compile(r"^\s*(?:if|for|while|switch|try|function|parfor|spmd|classdef)\b")
+        close_kw = re.compile(r"^\s*(?:end|endif|endfor|endwhile|endswitch|endfunction|end_try_catch)\b")
+        for idx, raw in enumerate(lines, 1):
+            code = raw.split("%", 1)[0].split("#", 1)[0].strip()
+            if not code:
+                continue
+            if open_kw.match(code):
+                depth += 1
+            if close_kw.match(code) or re.search(r";\s*(?:end|endif|endfor|endwhile)\b", code):
+                depth -= 1
+            if re.match(r"^\s*(?:if|elseif|while)\b.*(?<![<>~=])=(?!=)", code):
+                warnings.append((idx, "Possible assignment '=' inside conditional; did you mean '=='?"))
+            if re.match(r"^[A-Za-z_]\w*\s*=\s*[^=]", code) and not code.endswith((";", "...", ",")) and not open_kw.match(code):
+                warnings.append((idx, "Terminate statement with semicolon ';' to suppress output."))
+        if depth > 0:
+            warnings.append((max(1, len(lines)), f"Missing {depth} closing 'end' statement(s)."))
+        elif depth < 0:
+            warnings.append((max(1, len(lines)), f"Extra {-depth} unexpected 'end' statement(s)."))
+        return warnings
+
+    def _run_code_analyzer(self) -> None:
+        self._analyzer_warnings = self.analyze_code()
+        if not self._analyzer_warnings:
+            self._analyzer_btn.setText("✓")
+            self._analyzer_btn.setStyleSheet(
+                "QPushButton { background: #2E9E44; color: #FFFFFF; border: 0; border-radius: 3px; font-weight: 700; font-size: 11px; }"
+            )
+            self._analyzer_btn.setToolTip("Code Analyzer: No warnings or errors found.")
+        else:
+            has_err = any("Missing" in m or "Extra" in m for _, m in self._analyzer_warnings)
+            color = "#D32F2F" if has_err else "#E67E22"
+            self._analyzer_btn.setText(str(len(self._analyzer_warnings)))
+            self._analyzer_btn.setStyleSheet(
+                f"QPushButton {{ background: {color}; color: #FFFFFF; border: 0; border-radius: 3px; font-weight: 700; font-size: 10px; }}"
+            )
+            tip = "\n".join(f"Line {ln}: {msg}" for ln, msg in self._analyzer_warnings[:12])
+            self._analyzer_btn.setToolTip(f"Code Analyzer ({len(self._analyzer_warnings)} message(s)):\n{tip}")
+
+    def _jump_next_warning(self) -> None:
+        if not self._analyzer_warnings:
+            return
+        cur_line = self.textCursor().blockNumber() + 1
+        for ln, _ in self._analyzer_warnings:
+            if ln > cur_line:
+                self.goto_line(ln)
+                return
+        self.goto_line(self._analyzer_warnings[0][0])
 
     def apply_theme(self, dark: bool) -> None:
         self._dark = dark
@@ -221,6 +288,9 @@ class MatlabCodeEditor(QPlainTextEdit):
         super().resizeEvent(event)
         cr = self.contentsRect()
         self._gutter.setGeometry(QRect(cr.left(), cr.top(), self.gutter_width(), cr.height()))
+        if hasattr(self, "_analyzer_btn"):
+            sb_w = self.verticalScrollBar().width() if self.verticalScrollBar().isVisible() else 0
+            self._analyzer_btn.move(cr.right() - sb_w - 28, cr.top() + 6)
 
     def line_at_y(self, y: int) -> int:
         block = self.firstVisibleBlock()
@@ -257,9 +327,13 @@ class MatlabCodeEditor(QPlainTextEdit):
         top = int(self.blockBoundingGeometry(block).translated(self.contentOffset()).top())
         bottom = top + int(self.blockBoundingRect(block).height())
 
+        sec_s, sec_e = self.current_section_range()
+        has_sections = any(ln.lstrip().startswith("%%") for ln in self.toPlainText().splitlines())
         while block.isValid() and top <= event.rect().bottom():
             if block.isVisible() and bottom >= event.rect().top():
                 line_no = block_num + 1
+                if has_sections and sec_s <= block_num <= sec_e:
+                    painter.fillRect(0, top, 3, self.fontMetrics().height(), QColor("#0076A8"))
                 if line_no in self.breakpoints:
                     painter.setBrush(QColor("#D32F2F"))
                     painter.setPen(Qt.PenStyle.NoPen)

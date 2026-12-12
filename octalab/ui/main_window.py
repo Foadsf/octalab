@@ -1,14 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""OctaLab Main Window — Authentic MATLAB R2024b/R2025a + Simulink Desktop Shell."""
+"""OctaLab Main Window — Authentic MathWorks MATLAB R2025a + Simulink Desktop Shell."""
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 from typing import Any
 
 from PyQt6.QtCore import QSize, Qt
-from PyQt6.QtGui import QAction, QKeySequence, QShortcut
+from PyQt6.QtGui import QAction, QFont, QKeySequence, QShortcut
 from PyQt6.QtWidgets import (
     QApplication,
     QDockWidget,
@@ -40,6 +39,8 @@ from octalab.ui.apps import (
     ControlDesignerDialog,
     CurveFitterDialog,
     OctcCompilerDialog,
+    PreferencesDialog,
+    SetPathDialog,
     SignalAnalyzerDialog,
     ToolboxManagerDialog,
 )
@@ -58,7 +59,7 @@ from octalab.ui.theme import MATLAB_DARK_QSS, MATLAB_LIGHT_QSS, make_icon
 
 
 class OctaLabMainWindow(QMainWindow):
-    """Unified MATLAB + Simulink-style IDE on top of unmodified GNU Octave + OctaLink."""
+    """Unified MATLAB R2025a + Simulink-style IDE on top of unmodified GNU Octave, OctaLink & octc."""
 
     def __init__(
         self,
@@ -73,6 +74,8 @@ class OctaLabMainWindow(QMainWindow):
         self.settings = profile.load_settings()
         self._dark = bool(self.settings.get("dark_theme", False))
         self._current_dir = (initial_dir or Path.cwd()).resolve()
+        self._folder_history: list[Path] = [self._current_dir]
+        self._folder_hist_idx = 0
         self._workspace_vars: list[dict[str, Any]] = []
         self._selected_vars: list[dict[str, Any]] = []
         self._packages_cache: list[dict[str, Any]] = []
@@ -82,11 +85,10 @@ class OctaLabMainWindow(QMainWindow):
         self._toolbox_dialog: ToolboxManagerDialog | None = None
         self._plot_buttons: list[tuple[QToolButton, int, str]] = []
 
-        self.setWindowTitle(f"OctaLab {__version__} — MATLAB & Simulink-Style IDE (GNU Octave {install.version_str})")
+        self.setWindowTitle(f"OctaLab R2025a")
         self.setWindowIcon(make_icon("app", 32))
         self.resize(1440, 880)
 
-        # Kernel + non-blocking Qt bridge
         self.kernel = OctaveKernel(install=install, profile=profile, cwd=self._current_dir, embed_figures=True)
         self.bridge = QtOctaveBridge(self.kernel, self)
 
@@ -95,11 +97,10 @@ class OctaLabMainWindow(QMainWindow):
         self._register_shortcuts()
         self._apply_theme(self._dark)
 
-        # Start Octave engine asynchronously
         self.bridge.start()
 
     # ------------------------------------------------------------------
-    # UI Construction (MATLAB Toolstrip + 4-Panel Desktop)
+    # UI Construction (Unified MATLAB R2025a Toolstrip + 4-Panel Desktop)
     # ------------------------------------------------------------------
     def _build_ui(self) -> None:
         root = QWidget()
@@ -107,13 +108,11 @@ class OctaLabMainWindow(QMainWindow):
         root_lay.setContentsMargins(0, 0, 0, 0)
         root_lay.setSpacing(0)
 
-        # 1. Quick Access Bar + Global Search (MATLAB Top Bar / NXStyle Command Finder)
-        root_lay.addWidget(self._build_qat_bar())
-
-        # 2. Authentic MATLAB Toolstrip (HOME | PLOTS | APPS | EDITOR | SIMULINK)
+        # 1. Unified MATLAB Toolstrip with Corner Quick Access Toolbar + Search Documentation Pill
         self.toolstrip = QTabWidget()
         self.toolstrip.setObjectName("Toolstrip")
-        self.toolstrip.setFixedHeight(134)
+        self.toolstrip.setFixedHeight(130)
+        self.toolstrip.setCornerWidget(self._build_top_right_strip(), Qt.Corner.TopRightCorner)
         self.toolstrip.addTab(self._build_home_tab(), "HOME")
         self.toolstrip.addTab(self._build_plots_tab(), "PLOTS")
         self.toolstrip.addTab(self._build_apps_tab(), "APPS")
@@ -121,10 +120,10 @@ class OctaLabMainWindow(QMainWindow):
         self.toolstrip.addTab(self._build_simulink_tab(), "SIMULINK")
         root_lay.addWidget(self.toolstrip)
 
-        # 3. Current Folder Address Bar (Breadcrumb path)
+        # 2. MATLAB Clickable Breadcrumb Address Bar
         root_lay.addWidget(self._build_address_bar())
 
-        # 4. Center Vertical Splitter: Multi-Tab Workbench (Editor / Live / Var / Figures / Simulink) + Command Window
+        # 3. Center Vertical Splitter: Multi-Tab Workbench + Inline `>> ` Command Window
         self.center_splitter = QSplitter(Qt.Orientation.Vertical)
 
         self.center_tabs = QTabWidget()
@@ -139,22 +138,22 @@ class OctaLabMainWindow(QMainWindow):
         self.center_splitter.addWidget(self.command_window)
         self.center_splitter.setStretchFactor(0, 3)
         self.center_splitter.setStretchFactor(1, 2)
-        self.center_splitter.setSizes([460, 240])
+        self.center_splitter.setSizes([470, 230])
         root_lay.addWidget(self.center_splitter, 1)
 
         self.setCentralWidget(root)
 
-        # 5. Dock Panels: Current Folder (Left), Workspace & Command History (Right)
+        # 4. Dock Panels: Current Folder (Left), Workspace & Command History (Right)
         self.current_folder = CurrentFolderPanel(self._current_dir)
         self.dock_folder = QDockWidget("Current Folder", self)
         self.dock_folder.setWidget(self.current_folder)
-        self.dock_folder.setMinimumWidth(210)
+        self.dock_folder.setMinimumWidth(215)
         self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, self.dock_folder)
 
         self.workspace_panel = WorkspacePanel()
         self.dock_workspace = QDockWidget("Workspace", self)
         self.dock_workspace.setWidget(self.workspace_panel)
-        self.dock_workspace.setMinimumWidth(250)
+        self.dock_workspace.setMinimumWidth(255)
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.dock_workspace)
 
         self.history_panel = CommandHistoryPanel(self.profile.history_file)
@@ -164,83 +163,71 @@ class OctaLabMainWindow(QMainWindow):
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.dock_history)
         self.splitDockWidget(self.dock_workspace, self.dock_history, Qt.Orientation.Vertical)
 
-        # 6. Status Bar
+        # 5. Clean MATLAB Status Bar (detailed engine info in tooltips, not noisy chrome)
         sb = QStatusBar()
-        self.status_state = QLabel("Starting GNU Octave...")
-        self.status_octave = QLabel(f"GNU Octave {self.install.version_str} (Isolated Profile)")
-        self.status_sim = QLabel("Simulink: OctaLink Ready" if find_octalink_dir() else "Simulink: Submodule Missing")
+        self.status_state = QLabel("Ready")
+        self.status_octave = QLabel(f"R2025a")
+        self.status_octave.setToolTip(f"GNU Octave {self.install.version_str} (Isolated Profile: {self.profile.root})")
+        self.status_sim = QLabel("Simulink" if find_octalink_dir() else "Simulink (Unavailable)")
+        self.status_sim.setToolTip("Simulink Engine powered by unmodified OctaLink")
         octc_inst = discover_octc()
-        self.status_octc = QLabel(
-            f"Compiler: octc {octc_inst.version}" if octc_inst else "Compiler: octc (Click Apps → Compiler to install)"
+        self.status_octc = QLabel("Coder" if octc_inst else "Coder (Install)")
+        self.status_octc.setToolTip(
+            f"Native AOT Compiler & C11 Coder powered by octc {octc_inst.version}"
+            if octc_inst
+            else "Click Apps → Application Compiler to install octc"
         )
         sb.addWidget(self.status_state, 1)
         sb.addPermanentWidget(self.status_octc)
-        sb.addPermanentWidget(QLabel("  |  "))
+        sb.addPermanentWidget(QLabel(" · "))
         sb.addPermanentWidget(self.status_sim)
-        sb.addPermanentWidget(QLabel("  |  "))
+        sb.addPermanentWidget(QLabel(" · "))
         sb.addPermanentWidget(self.status_octave)
         self.setStatusBar(sb)
 
-        # Open a welcome starter script tab so the desktop feels immediately alive like MATLAB
+        # Starter editor tab
         self.new_script(
             title="untitled.m",
             content=(
-                "%% Welcome to OctaLab (MATLAB + Simulink-style IDE on GNU Octave + OctaLink)\n"
-                "% Press F5 to run the script, or Ctrl+Enter to run the current %% section.\n\n"
+                "%% Damped Harmonic Response\n"
+                "% Press F5 to Run, or Ctrl+Enter to Run Section.\n\n"
                 "t = linspace(0, 4*pi, 300);\n"
                 "y = exp(-0.18*t) .* sin(2*t);\n"
                 "figure('Name', 'Damped Sine');\n"
                 "plot(t, y, 'LineWidth', 1.8); grid on;\n"
                 "yline(0, '--');\n"
                 "title('Damped Harmonic Response'); xlabel('Time (s)'); ylabel('Amplitude');\n\n"
-                "%% Simulink (OctaLink) CLI Integration Demo\n"
-                "% Uncomment or run this section to simulate the CTMS DC Motor model from Octave:\n"
+                "%% Simulink Command-Line Simulation\n"
                 "% out = sim('mwe_dc_motor', 'StopTime', '3');\n"
-                "% figure('Name', 'DC Motor Response'); plot(out.tout, out.yout); grid on;\n"
+                "% figure('Name', 'DC Motor'); plot(out.tout, out.yout); grid on;\n"
             ),
         )
 
-    def _build_qat_bar(self) -> QWidget:
+    def _build_top_right_strip(self) -> QWidget:
         bar = QWidget()
-        bar.setObjectName("QatBar")
-        bar.setFixedHeight(34)
+        bar.setObjectName("TopHeaderStrip")
         lay = QHBoxLayout(bar)
-        lay.setContentsMargins(10, 2, 10, 2)
-        lay.setSpacing(6)
+        lay.setContentsMargins(6, 2, 8, 2)
+        lay.setSpacing(4)
 
-        brand = QLabel("OctaLab")
-        brand.setStyleSheet("font-size: 13px; font-weight: 700; letter-spacing: 0.4px;")
-        lay.addWidget(brand)
-
-        sub = QLabel(f"R2025a-Style  •  GNU Octave {self.install.version_str} + OctaLink + octc")
-        sub.setStyleSheet("color: #CBE7F5; font-size: 11px; font-weight: 400;")
-        lay.addWidget(sub)
-
-        lay.addSpacing(12)
         for tip, icon_name, fn in (
             ("Save (Ctrl+S)", "save", self.save_current_tab),
-            ("Run Active Script (F5)", "run", self.run_active_editor),
-            ("Open Simulink (OctaLink)", "simulink", self.open_simulink_tab),
+            ("Run (F5)", "run", self.run_active_editor),
+            ("Simulink", "simulink", self.open_simulink_start_page),
             ("Switch Light / Dark Theme", "theme", self.toggle_theme),
         ):
             btn = QToolButton()
-            btn.setIcon(make_icon(icon_name, 16))
+            btn.setIcon(make_icon(icon_name, 15))
             btn.setToolTip(tip)
             btn.clicked.connect(fn)
             lay.addWidget(btn)
 
-        lay.addStretch()
-
         self.search_box = QLineEdit()
-        self.search_box.setPlaceholderText("Search Commands, Toolboxes, Simulink Models (Ctrl+Shift+P)...")
-        self.search_box.setFixedWidth(340)
+        self.search_box.setObjectName("DocSearch")
+        self.search_box.setPlaceholderText("Search Documentation, Commands & Models  (Ctrl+Shift+P)")
+        self.search_box.setFixedWidth(310)
         self.search_box.returnPressed.connect(self.open_command_finder)
         lay.addWidget(self.search_box)
-
-        btn_find = QToolButton()
-        btn_find.setText("Find")
-        btn_find.clicked.connect(self.open_command_finder)
-        lay.addWidget(btn_find)
         return bar
 
     def _ribbon_section(self, title: str, content_widget: QWidget) -> QFrame:
@@ -248,7 +235,7 @@ class OctaLabMainWindow(QMainWindow):
         sec.setProperty("class", "RibbonSection")
         lay = QVBoxLayout(sec)
         lay.setContentsMargins(6, 2, 6, 2)
-        lay.setSpacing(2)
+        lay.setSpacing(1)
         lay.addWidget(content_widget, 1)
         lbl = QLabel(title)
         lbl.setProperty("class", "RibbonSectionTitle")
@@ -260,11 +247,11 @@ class OctaLabMainWindow(QMainWindow):
         b = QToolButton()
         b.setProperty("class", "RibbonLarge")
         b.setText(text)
-        b.setIcon(make_icon(icon, 22))
-        b.setIconSize(QSize(22, 22))
+        b.setIcon(make_icon(icon, 24))
+        b.setIconSize(QSize(24, 24))
         b.setMinimumHeight(62)
         b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
-        b.setToolTip(tooltip or text)
+        b.setToolTip(tooltip or text.replace("\n", " "))
         b.clicked.connect(slot)
         return b
 
@@ -272,8 +259,8 @@ class OctaLabMainWindow(QMainWindow):
         b = QToolButton()
         b.setProperty("class", "RibbonSmall")
         b.setText(text)
-        b.setIcon(make_icon(icon, 16))
-        b.setIconSize(QSize(16, 16))
+        b.setIcon(make_icon(icon, 15))
+        b.setIconSize(QSize(15, 15))
         b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         b.setToolTip(tooltip or text)
         b.clicked.connect(slot)
@@ -283,7 +270,7 @@ class OctaLabMainWindow(QMainWindow):
         w = QWidget()
         lay = QHBoxLayout(w)
         lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(3)
+        lay.setSpacing(2)
         for item in widgets:
             lay.addWidget(item)
         return w
@@ -303,60 +290,49 @@ class OctaLabMainWindow(QMainWindow):
         lay.setContentsMargins(4, 2, 4, 2)
         lay.setSpacing(2)
 
-        # FILE
-        file_w = self._hbox([
-            self._large_btn("New\nScript", "new_script", lambda: self.new_script(), "Create a new .m script (Ctrl+N)"),
-            self._large_btn("New Live\nScript", "live_script", lambda: self.new_live_script(), "Create an interactive .omlx Live Script"),
-            self._large_btn("Open", "open", self.open_file_dialog, "Open .m, .omlx, .mat, or OctaLink .json model (Ctrl+O)"),
+        lay.addWidget(self._ribbon_section("FILE", self._hbox([
+            self._large_btn("New\nScript", "new_script", lambda: self.new_script(), "New Script (Ctrl+N)"),
+            self._large_btn("New Live\nScript", "live_script", lambda: self.new_live_script(), "New Live Script (.omlx)"),
+            self._large_btn("Open", "open", self.open_file_dialog, "Open File (Ctrl+O)"),
             self._vbox([
                 self._small_btn("Save", "save", self.save_current_tab),
                 self._small_btn("Save As...", "save", self.save_current_tab_as),
+                self._small_btn("Find Files", "search", self.open_command_finder),
             ]),
-        ])
-        lay.addWidget(self._ribbon_section("FILE", file_w))
+        ])))
 
-        # VARIABLE
-        var_w = self._hbox([
-            self._large_btn("Import\nData", "import", self.import_data_dialog, "Load .mat or .csv data into Workspace"),
-            self._large_btn("Save\nWorkspace", "save", self.save_workspace_dialog, "Save Workspace to .mat file"),
+        lay.addWidget(self._ribbon_section("VARIABLE", self._hbox([
+            self._large_btn("Import\nData", "import", self.import_data_dialog, "Import .mat or .csv data"),
+            self._large_btn("Save\nWorkspace", "save", self.save_workspace_dialog, "Save Workspace to .mat"),
             self._vbox([
                 self._small_btn("New Variable", "new_script", self.create_new_variable),
                 self._small_btn("Clear Workspace", "clear", lambda: self.run_command("clear;")),
-                self._small_btn("Clear Command", "clear", lambda: self.command_window.clear_console()),
+                self._small_btn("Clear Commands", "clear", lambda: self.command_window.clear_console()),
             ]),
-        ])
-        lay.addWidget(self._ribbon_section("VARIABLE", var_w))
+        ])))
 
-        # SIMULINK
-        sim_w = self._hbox([
-            self._large_btn("Simulink\n(OctaLink)", "simulink", self.open_simulink_tab, "Open embedded OctaLink visual block editor"),
+        lay.addWidget(self._ribbon_section("SIMULINK", self._hbox([
+            self._large_btn("Simulink", "simulink", self.open_simulink_start_page, "Open Simulink Start Page (powered by OctaLink)"),
             self._vbox([
-                self._small_btn("DC Motor MWE", "simulink", lambda: self.open_simulink_model("mwe_dc_motor")),
-                self._small_btn("Cruise PI MWE", "simulink", lambda: self.open_simulink_model("mwe_cruise_pi")),
-                self._small_btn("Aircraft LQR MWE", "simulink", lambda: self.open_simulink_model("mwe_aircraft_pitch_lqr")),
+                self._small_btn("Blank Model", "simulink", self.new_simulink_model),
+                self._small_btn("DC Motor Example", "simulink", lambda: self.open_simulink_model("mwe_dc_motor")),
+                self._small_btn("Aircraft LQR Example", "simulink", lambda: self.open_simulink_model("mwe_aircraft_pitch_lqr")),
             ]),
-        ])
-        lay.addWidget(self._ribbon_section("SIMULINK", sim_w))
+        ])))
 
-        # ENVIRONMENT
-        layout_btn = self._large_btn("Layout", "layout", self._show_layout_menu, "Switch MATLAB desktop layouts")
-        env_w = self._hbox([
-            layout_btn,
-            self._large_btn("Toolboxes\n(Add-Ons)", "toolbox", self.open_toolbox_manager, "Manage MATLAB Toolboxes / GNU Octave Forge packages"),
+        lay.addWidget(self._ribbon_section("ENVIRONMENT", self._hbox([
+            self._large_btn("Layout", "layout", self._show_layout_menu, "Switch desktop layout"),
+            self._large_btn("Preferences", "prefs", self.open_preferences, "Desktop theme, font & Simulink preferences"),
             self._vbox([
-                self._small_btn("Light / Dark Theme", "theme", self.toggle_theme),
+                self._small_btn("Set Path", "path", self.open_set_path),
+                self._small_btn("Add-Ons", "toolbox", self.open_toolbox_manager, "Manage Toolboxes (GNU Octave Forge)"),
                 self._small_btn("Restart Engine", "sync", self._restart_kernel),
-                self._small_btn("OctaLab Version", "help", lambda: self.run_command("octalab_ver;")),
             ]),
-        ])
-        lay.addWidget(self._ribbon_section("ENVIRONMENT", env_w))
+        ])))
 
-        # RESOURCES
-        res_w = self._hbox([
-            self._large_btn("Command\nFinder", "search", self.open_command_finder, "Fuzzy-search commands, toolboxes & models (Ctrl+Shift+P)"),
-            self._large_btn("Help", "help", lambda: self.run_command("doc;"), "Show Octave / OctaLab help"),
-        ])
-        lay.addWidget(self._ribbon_section("RESOURCES", res_w))
+        lay.addWidget(self._ribbon_section("RESOURCES", self._hbox([
+            self._large_btn("Help", "help", lambda: self.run_command("octalab_ver;"), "Version & Toolbox Summary"),
+        ])))
         lay.addStretch()
         return tab
 
@@ -366,8 +342,8 @@ class OctaLabMainWindow(QMainWindow):
         lay.setContentsMargins(4, 2, 4, 2)
         lay.setSpacing(4)
 
-        info = QLabel("Select 1 or 2 variables\nin Workspace to plot")
-        info.setStyleSheet("color: #52606D; font-size: 11px; padding: 0 8px;")
+        info = QLabel("Select variables\nin Workspace")
+        info.setStyleSheet("color: #616E7C; font-size: 11px; padding: 0 8px;")
         lay.addWidget(self._ribbon_section("SELECTION", info))
 
         gallery_specs = [
@@ -382,7 +358,7 @@ class OctaLabMainWindow(QMainWindow):
             ("imagesc", "surf", 1, "figure; imagesc({args}); colorbar; title('{title}');"),
             ("surf", "surf", 1, "figure; surf({args}); shading interp; colorbar; title('{title}');"),
             ("contour", "surf", 1, "figure; contourf({args}); colorbar; title('{title}');"),
-            ("FFT", "signal", 1, "figure; __y__=abs(fft({v0}(:))); plot(__y__(1:ceil(end/2))); grid on; title('FFT: {v0}'); clear __y__;"),
+            ("FFT", "signal", 1, "figure; __octalab_y__=abs(fft({v0}(:))); plot(__octalab_y__(1:ceil(end/2))); grid on; title('FFT: {v0}'); clear __octalab_y__;"),
         ]
         btns: list[QWidget] = []
         for label, icon, min_vars, tmpl in gallery_specs:
@@ -390,7 +366,7 @@ class OctaLabMainWindow(QMainWindow):
             b.setEnabled(False)
             self._plot_buttons.append((b, min_vars, tmpl))
             btns.append(b)
-        lay.addWidget(self._ribbon_section("PLOTS GALLERY (CONTEXT-AWARE)", self._hbox(btns)))
+        lay.addWidget(self._ribbon_section("PLOTS", self._hbox(btns)))
         lay.addStretch()
         return tab
 
@@ -400,25 +376,25 @@ class OctaLabMainWindow(QMainWindow):
         lay.setContentsMargins(4, 2, 4, 2)
         lay.setSpacing(4)
 
-        sim_apps = self._hbox([
-            self._large_btn("Simulink\n(OctaLink)", "simulink", self.open_simulink_tab, "Visual block diagram modeling & C99/Octave codegen"),
-            self._large_btn("Control\nDesigner", "bode", self.open_control_designer, "Bode, Nyquist, Step, Pole-Zero, PID analysis"),
-        ])
-        lay.addWidget(self._ribbon_section("CONTROL & SIMULATION", sim_apps))
+        lay.addWidget(self._ribbon_section("MODEL-BASED DESIGN", self._hbox([
+            self._large_btn("Simulink", "simulink", self.open_simulink_start_page, "Simulink block diagram environment (OctaLink)"),
+            self._large_btn("Control System\nDesigner", "bode", self.open_control_designer, "Bode, Nyquist, Step, Pole-Zero & PID"),
+        ])))
 
-        sig_apps = self._hbox([
-            self._large_btn("Signal\nAnalyzer", "signal", self.open_signal_analyzer, "FFT spectrum & Butterworth digital filter designer"),
-            self._large_btn("Curve\nFitter", "curve", self.open_curve_fitter, "Polynomial regression with R^2, RMSE & residual diagnostics"),
-        ])
-        lay.addWidget(self._ribbon_section("SIGNAL & MATH APPS", sig_apps))
+        lay.addWidget(self._ribbon_section("SIGNAL & CURVE FITTING", self._hbox([
+            self._large_btn("Signal\nAnalyzer", "signal", self.open_signal_analyzer, "Spectrum & Digital Filter Designer"),
+            self._large_btn("Curve\nFitter", "curve", self.open_curve_fitter, "Polynomial Regression & Residuals"),
+        ])))
 
-        mgmt_apps = self._hbox([
-            self._large_btn("App Compiler\n(mcc / octc)", "compiler", lambda: self.open_octc_compiler(mode="build"), "Compile .m to standalone native executable via octc"),
-            self._large_btn("MATLAB Coder\n(C11 / octc)", "compiler", lambda: self.open_octc_compiler(mode="emit-c"), "Generate standalone portable C11 code via octc"),
-            self._large_btn("Toolbox\nManager", "toolbox", self.open_toolbox_manager, "Load/unload GNU Octave Forge packages by MATLAB Toolbox name"),
-            self._large_btn("Symbolic\nDemo", "live_script", self._run_symbolic_demo, "Run Symbolic Math Toolbox quick demo via Octave symbolic"),
-        ])
-        lay.addWidget(self._ribbon_section("CODE GENERATION, COMPILER & TOOLBOXES", mgmt_apps))
+        lay.addWidget(self._ribbon_section("APPLICATION DEPLOYMENT & CODE GENERATION", self._hbox([
+            self._large_btn("Application\nCompiler", "compiler", lambda: self.open_octc_compiler(mode="build"), "Compile standalone native executable (mcc / octc)"),
+            self._large_btn("MATLAB\nCoder", "compiler", lambda: self.open_octc_compiler(mode="emit-c"), "Generate standalone C11 code (codegen / octc)"),
+        ])))
+
+        lay.addWidget(self._ribbon_section("ADD-ONS & SYMBOLIC", self._hbox([
+            self._large_btn("Add-On\nExplorer", "toolbox", self.open_toolbox_manager, "Manage Toolboxes (Octave Forge packages)"),
+            self._large_btn("Symbolic\nMath", "live_script", self._run_symbolic_demo, "Symbolic Calculus & Laplace Transforms"),
+        ])))
         lay.addStretch()
         return tab
 
@@ -436,8 +412,9 @@ class OctaLabMainWindow(QMainWindow):
 
         lay.addWidget(self._ribbon_section("EDIT", self._hbox([
             self._vbox([
-                self._small_btn("Comment (Ctrl+R)", "new_script", lambda: self._editor_comment(False)),
-                self._small_btn("Uncomment (Ctrl+T)", "new_script", lambda: self._editor_comment(True)),
+                self._small_btn("Comment", "new_script", lambda: self._editor_comment(False), "Comment selection (Ctrl+R)"),
+                self._small_btn("Uncomment", "new_script", lambda: self._editor_comment(True), "Uncomment selection (Ctrl+T)"),
+                self._small_btn("Find...", "search", self._editor_find, "Find in active script (Ctrl+F)"),
             ]),
             self._vbox([
                 self._small_btn("Export Live → .m", "save", self.export_live_to_m),
@@ -446,21 +423,21 @@ class OctaLabMainWindow(QMainWindow):
         ])))
 
         lay.addWidget(self._ribbon_section("RUN", self._hbox([
-            self._large_btn("Run\n(F5)", "run", self.run_active_editor, "Run active script or Live Script"),
-            self._large_btn("Run\nSection", "run_section", self.run_active_section, "Run %% section at cursor (Ctrl+Enter)"),
-            self._large_btn("Stop", "stop", self.interrupt_octave, "Interrupt running Octave script"),
+            self._large_btn("Run", "run", self.run_active_editor, "Run active script (F5)"),
+            self._large_btn("Run\nSection", "run_section", self.run_active_section, "Run current %% section (Ctrl+Enter)"),
+            self._large_btn("Stop", "stop", self.interrupt_octave, "Interrupt execution (Ctrl+C)"),
         ])))
 
-        lay.addWidget(self._ribbon_section("DEBUG", self._hbox([
+        lay.addWidget(self._ribbon_section("BREAKPOINTS", self._hbox([
             self._vbox([
-                self._small_btn("Toggle Breakpoint", "stop", self._toggle_editor_breakpoint),
-                self._small_btn("Clear Breakpoints", "clear", self._clear_editor_breakpoints),
+                self._small_btn("Set / Clear", "stop", self._toggle_editor_breakpoint),
+                self._small_btn("Clear All", "clear", self._clear_editor_breakpoints),
             ]),
         ])))
 
-        lay.addWidget(self._ribbon_section("DEPLOY & CODER (OCTC)", self._hbox([
-            self._large_btn("Compile\nNative (mcc)", "compiler", lambda: self.open_octc_compiler(mode="build"), "Compile active .m script to standalone native executable via octc"),
-            self._large_btn("Generate\nC11 (codegen)", "compiler", lambda: self.open_octc_compiler(mode="emit-c"), "Generate standalone C11 code from active .m script via octc"),
+        lay.addWidget(self._ribbon_section("DEPLOY", self._hbox([
+            self._large_btn("Compile\nApp", "compiler", lambda: self.open_octc_compiler(mode="build"), "Compile active script to native executable (mcc / octc)"),
+            self._large_btn("Generate\nC Code", "compiler", lambda: self.open_octc_compiler(mode="emit-c"), "Generate standalone C11 (codegen / octc)"),
         ])))
         lay.addStretch()
         return tab
@@ -472,31 +449,27 @@ class OctaLabMainWindow(QMainWindow):
         lay.setSpacing(4)
 
         lay.addWidget(self._ribbon_section("MODEL", self._hbox([
-            self._large_btn("Open\nSimulink", "simulink", self.open_simulink_tab),
-            self._large_btn("Run\nModel", "run", self._run_simulink_model),
-            self._large_btn("Undock /\nDock", "layout", self._toggle_simulink_undock),
+            self._large_btn("Start\nPage", "simulink", self.open_simulink_start_page, "Simulink Start Page & templates"),
+            self._large_btn("Blank\nModel", "new_script", self.new_simulink_model, "Create new blank Simulink model"),
+            self._large_btn("Run", "run", self._run_simulink_model, "Simulate active Simulink model"),
+            self._large_btn("Undock /\nDock", "layout", self._toggle_simulink_undock, "Float Simulink in its own window"),
         ])))
 
-        lay.addWidget(self._ribbon_section("WORKSPACE BRIDGE", self._hbox([
-            self._large_btn("Push WS →\nSimulink", "sync", self._push_all_ws_to_simulink, "Push MATLAB Workspace variables into OctaLink Model Workspace"),
-            self._large_btn("Pull Scope →\nOctave (out)", "import", self._pull_simulink_to_octave, "Pull latest OctaLink Scope results into Octave variable `out`"),
+        lay.addWidget(self._ribbon_section("WORKSPACE", self._hbox([
+            self._large_btn("Sync to\nModel WS", "sync", self._push_all_ws_to_simulink, "Push Base Workspace variables into Model Workspace"),
+            self._large_btn("Pull Output\n(out)", "import", self._pull_simulink_to_octave, "Copy Scope output to Base Workspace variable `out`"),
         ])))
 
-        lay.addWidget(self._ribbon_section("PUBLIC SIMULINK MWEs", self._hbox([
+        lay.addWidget(self._ribbon_section("TEMPLATES", self._hbox([
             self._vbox([
-                self._small_btn("DC Motor (CTMS)", "simulink", lambda: self.open_simulink_model("mwe_dc_motor")),
-                self._small_btn("Cruise PI Control", "simulink", lambda: self.open_simulink_model("mwe_cruise_pi")),
-                self._small_btn("Van der Pol Oscillator", "simulink", lambda: self.open_simulink_model("mwe_van_der_pol")),
+                self._small_btn("DC Motor Control", "simulink", lambda: self.open_simulink_model("mwe_dc_motor")),
+                self._small_btn("Cruise Control PI", "simulink", lambda: self.open_simulink_model("mwe_cruise_pi")),
+                self._small_btn("Van der Pol", "simulink", lambda: self.open_simulink_model("mwe_van_der_pol")),
             ]),
             self._vbox([
                 self._small_btn("Inverted Pendulum", "simulink", lambda: self.open_simulink_model("mwe_inverted_pendulum")),
                 self._small_btn("Aircraft Pitch LQR", "simulink", lambda: self.open_simulink_model("mwe_aircraft_pitch_lqr")),
-                self._small_btn("House Heating Thermal", "simulink", lambda: self.open_simulink_model("mwe_house_heating")),
-            ]),
-            self._vbox([
-                self._small_btn("Motor Lag-Lead", "simulink", lambda: self.open_simulink_model("mwe_motor_speed_lag_lead")),
-                self._small_btn("Digital Motor (Stiff)", "simulink", lambda: self.open_simulink_model("mwe_motor_position_digital")),
-                self._small_btn("Pendulum Algebraic Loop", "simulink", lambda: self.open_simulink_model("mwe_inverted_pendulum_loop")),
+                self._small_btn("House Heating", "simulink", lambda: self.open_simulink_model("mwe_house_heating")),
             ]),
         ])))
         lay.addStretch()
@@ -507,23 +480,79 @@ class OctaLabMainWindow(QMainWindow):
         frame.setObjectName("AddressBar")
         lay = QHBoxLayout(frame)
         lay.setContentsMargins(6, 2, 6, 2)
-        lay.setSpacing(4)
+        lay.setSpacing(3)
 
-        b_up = QToolButton()
-        b_up.setText("↑ Up")
-        b_up.setToolTip("Go to parent folder")
-        b_up.clicked.connect(self._cd_up)
-        lay.addWidget(b_up)
+        for txt, tip, fn in (
+            ("←", "Back", self._cd_back),
+            ("→", "Forward", self._cd_forward),
+            ("↑", "Up One Level", self._cd_up),
+            ("Browse...", "Browse for Folder", self._browse_folder),
+        ):
+            b = QToolButton()
+            b.setText(txt)
+            b.setToolTip(tip)
+            b.clicked.connect(fn)
+            lay.addWidget(b)
 
-        b_browse = QToolButton()
-        b_browse.setText("Browse...")
-        b_browse.clicked.connect(self._browse_folder)
-        lay.addWidget(b_browse)
+        # Clickable MATLAB Breadcrumb container + toggleable text input
+        self._breadcrumb_host = QWidget()
+        self._breadcrumb_lay = QHBoxLayout(self._breadcrumb_host)
+        self._breadcrumb_lay.setContentsMargins(4, 0, 4, 0)
+        self._breadcrumb_lay.setSpacing(1)
+        lay.addWidget(self._breadcrumb_host, 1)
 
         self.path_edit = QLineEdit(str(self._current_dir))
-        self.path_edit.returnPressed.connect(lambda: self.change_directory(Path(self.path_edit.text().strip())))
+        self.path_edit.hide()
+        self.path_edit.returnPressed.connect(self._commit_path_edit)
         lay.addWidget(self.path_edit, 1)
+
+        b_edit = QToolButton()
+        b_edit.setText("✎")
+        b_edit.setToolTip("Edit folder path text")
+        b_edit.clicked.connect(self._toggle_path_edit)
+        lay.addWidget(b_edit)
+
+        self._rebuild_breadcrumbs()
         return frame
+
+    def _rebuild_breadcrumbs(self) -> None:
+        while self._breadcrumb_lay.count():
+            it = self._breadcrumb_lay.takeAt(0)
+            if it.widget():
+                it.widget().deleteLater()
+        parts = self._current_dir.parts
+        acc = Path(parts[0]) if parts else self._current_dir
+        for i, part in enumerate(parts):
+            if i > 0:
+                acc = acc / part
+                sep = QLabel("▸")
+                sep.setStyleSheet("color: #7B8794; font-size: 10px; padding: 0 1px;")
+                self._breadcrumb_lay.addWidget(sep)
+            target = acc
+            chip = QToolButton()
+            chip.setProperty("class", "BreadcrumbChip")
+            chip.setText(part.rstrip("\\/"))
+            chip.clicked.connect(lambda _c=False, p=target: self.change_directory(p))
+            self._breadcrumb_lay.addWidget(chip)
+        self._breadcrumb_lay.addStretch()
+
+    def _toggle_path_edit(self) -> None:
+        if self.path_edit.isVisible():
+            self.path_edit.hide()
+            self._breadcrumb_host.show()
+        else:
+            self.path_edit.setText(str(self._current_dir))
+            self._breadcrumb_host.hide()
+            self.path_edit.show()
+            self.path_edit.setFocus()
+            self.path_edit.selectAll()
+
+    def _commit_path_edit(self) -> None:
+        p = Path(self.path_edit.text().strip())
+        self.path_edit.hide()
+        self._breadcrumb_host.show()
+        if p.is_dir():
+            self.change_directory(p)
 
     # ------------------------------------------------------------------
     # Signal Wiring & Shortcuts
@@ -533,6 +562,7 @@ class OctaLabMainWindow(QMainWindow):
         self.bridge.startup_failed.connect(self._on_kernel_failed)
         self.bridge.busy_changed.connect(self._on_busy_changed)
         self.bridge.output_received.connect(self.command_window.append_output)
+        self.bridge.command_finished.connect(lambda _res: self.command_window.finish_command())
         self.bridge.workspace_updated.connect(self._on_workspace_updated)
         self.bridge.cwd_changed.connect(self._on_cwd_synced)
         self.bridge.figures_updated.connect(self._on_figures_updated)
@@ -541,8 +571,10 @@ class OctaLabMainWindow(QMainWindow):
         self.bridge.packages_ready.connect(self._on_packages_ready)
         self.bridge.completions_ready.connect(self.command_window.apply_completions)
 
-        self.command_window.command_submitted.connect(self.run_command)
+        self.command_window.command_submitted.connect(lambda c: self.run_command(c, echo=False))
         self.command_window.completion_requested.connect(self.bridge.complete_async)
+        self.command_window.interrupt_requested.connect(self.interrupt_octave)
+        self.command_window.error_link_clicked.connect(self._jump_to_error)
 
         self.workspace_panel.variable_activated.connect(self.open_variable_editor)
         self.workspace_panel.selection_changed.connect(self._on_workspace_selection_changed)
@@ -563,42 +595,53 @@ class OctaLabMainWindow(QMainWindow):
         QShortcut(QKeySequence("Ctrl+N"), self, activated=lambda: self.new_script())
         QShortcut(QKeySequence("Ctrl+O"), self, activated=self.open_file_dialog)
         QShortcut(QKeySequence("Ctrl+S"), self, activated=self.save_current_tab)
+        QShortcut(QKeySequence("Ctrl+F"), self, activated=self._editor_find)
         QShortcut(QKeySequence("Ctrl+Shift+P"), self, activated=self.open_command_finder)
         QShortcut(QKeySequence("F5"), self, activated=self.run_active_editor)
 
     # ------------------------------------------------------------------
     # Kernel Callbacks & Execution
     # ------------------------------------------------------------------
-    def _on_kernel_ready(self, ver: str) -> None:
+    def _on_kernel_ready(self, _ver: str) -> None:
         self.status_state.setText("Ready")
-        self.command_window.append_banner(
-            f"OctaLab {__version__} — MATLAB & Simulink-Style Desktop on GNU Octave {ver}\n"
-            "Isolated profile active (vanilla Octave config untouched). Type `simulink` or `octalab_ver`.\n\n"
-        )
         self.bridge.list_packages_async()
 
     def _on_kernel_failed(self, msg: str) -> None:
         self.status_state.setText("Engine Error")
-        self.command_window.append_output(f"Failed to start GNU Octave: {msg}\n", True)
+        self.command_window.append_output(f"Engine startup error: {msg}\n", True)
+        self.command_window.finish_command()
 
     def _on_busy_changed(self, busy: bool) -> None:
-        self.status_state.setText("Busy — Computing in GNU Octave..." if busy else "Ready")
+        self.status_state.setText("Busy" if busy else "Ready")
 
-    def run_command(self, code: str, *, record_history: bool = True) -> None:
+    def run_command(self, code: str, *, record_history: bool = True, echo: bool = True) -> None:
         code = code.strip()
         if not code:
             return
         if record_history and "\n" not in code:
             self.history_panel.record(code)
+        if echo:
+            self.command_window.append_command(code)
         self.bridge.execute_async(code)
 
     def interrupt_octave(self) -> None:
         self.bridge.interrupt()
-        self.command_window.append_output("^C  Execution interrupted.\n", True)
+        self.command_window.append_output("^C  Operation terminated by user.\n", True)
+        self.command_window.finish_command()
 
     def _restart_kernel(self) -> None:
-        self.command_window.append_banner("Restarting isolated GNU Octave engine...\n")
+        self.command_window.append_banner("Restarting engine...\n")
         self.bridge.restart_async()
+
+    def _jump_to_error(self, name: str, line: int) -> None:
+        cand = Path(name)
+        if not cand.is_file():
+            cand = self._current_dir / (name if name.endswith(".m") else f"{name}.m")
+        if cand.is_file():
+            self.open_file(cand)
+            ed = self._current_editor()
+            if ed:
+                ed.goto_line(line)
 
     def _on_workspace_updated(self, variables: list[dict[str, Any]]) -> None:
         self._workspace_vars = variables
@@ -615,21 +658,38 @@ class OctaLabMainWindow(QMainWindow):
         if p.is_dir() and p.resolve() != self._current_dir:
             self._current_dir = p.resolve()
             self.path_edit.setText(str(self._current_dir))
+            self._rebuild_breadcrumbs()
             self.current_folder.set_directory(self._current_dir)
 
-    def change_directory(self, path: Path) -> None:
+    def change_directory(self, path: Path, *, record_nav: bool = True) -> None:
         if path.is_dir():
-            self._current_dir = path.resolve()
-            self.path_edit.setText(str(self._current_dir))
-            self.current_folder.set_directory(self._current_dir)
-            p_oct = str(self._current_dir).replace("\\", "/").replace("'", "''")
+            resolved = path.resolve()
+            if record_nav and (not self._folder_history or self._folder_history[self._folder_hist_idx] != resolved):
+                self._folder_history = self._folder_history[: self._folder_hist_idx + 1]
+                self._folder_history.append(resolved)
+                self._folder_hist_idx = len(self._folder_history) - 1
+            self._current_dir = resolved
+            self.path_edit.setText(str(resolved))
+            self._rebuild_breadcrumbs()
+            self.current_folder.set_directory(resolved)
+            p_oct = str(resolved).replace("\\", "/").replace("'", "''")
             self.bridge.execute_async(f"cd('{p_oct}');")
+
+    def _cd_back(self) -> None:
+        if self._folder_hist_idx > 0:
+            self._folder_hist_idx -= 1
+            self.change_directory(self._folder_history[self._folder_hist_idx], record_nav=False)
+
+    def _cd_forward(self) -> None:
+        if self._folder_hist_idx + 1 < len(self._folder_history):
+            self._folder_hist_idx += 1
+            self.change_directory(self._folder_history[self._folder_hist_idx], record_nav=False)
 
     def _cd_up(self) -> None:
         self.change_directory(self._current_dir.parent)
 
     def _browse_folder(self) -> None:
-        d = QFileDialog.getExistingDirectory(self, "Select Working Folder", str(self._current_dir))
+        d = QFileDialog.getExistingDirectory(self, "Select Current Folder", str(self._current_dir))
         if d:
             self.change_directory(Path(d))
 
@@ -653,7 +713,7 @@ class OctaLabMainWindow(QMainWindow):
 
     def _export_figure(self, handle: int, filename: str) -> None:
         f_oct = filename.replace("\\", "/").replace("'", "''")
-        self.run_command(f"exportgraphics({handle}, '{f_oct}'); fprintf('Exported Figure {handle} to {f_oct}\\n');", record_history=False)
+        self.run_command(f"exportgraphics({handle}, '{f_oct}');", record_history=False, echo=False)
 
     def _on_ui_event(self, kind: str, payload: dict[str, Any]) -> None:
         if kind == "clc":
@@ -663,20 +723,19 @@ class OctaLabMainWindow(QMainWindow):
             if model:
                 self.open_simulink_model(str(model))
             else:
-                self.open_simulink_tab()
+                self.open_simulink_start_page()
         elif kind == "open_system":
             model = payload.get("model")
             if model:
                 self.open_simulink_model(str(model))
             else:
-                self.open_simulink_tab()
+                self.open_simulink_start_page()
         elif kind == "openvar":
             name = payload.get("name")
             if name:
                 self.open_variable_editor(str(name))
         elif kind == "compiler":
-            mode = str(payload.get("mode", "build"))
-            self.open_octc_compiler(mode=mode)
+            self.open_octc_compiler(mode=str(payload.get("mode", "build")))
         elif kind == "edit":
             f = str(payload.get("file", "")).strip()
             if not f:
@@ -723,7 +782,9 @@ class OctaLabMainWindow(QMainWindow):
 
     def _run_code_from_editor(self, code: str) -> None:
         if code.strip():
-            self.command_window.append_command("[Running Editor Selection / Script]")
+            w = self.center_tabs.currentWidget()
+            label = w.file_path.stem if isinstance(w, MatlabCodeEditor) and w.file_path else "untitled"
+            self.command_window.append_command(label)
             self.bridge.execute_async(code)
 
     def _sync_breakpoints(self, file_path: Path | None, lines: set[int]) -> None:
@@ -758,6 +819,16 @@ class OctaLabMainWindow(QMainWindow):
         if ed:
             ed.comment_selection(uncomment=uncomment)
 
+    def _editor_find(self) -> None:
+        ed = self._current_editor()
+        if not ed:
+            return
+        needle, ok = QInputDialog.getText(self, "Find in Script", "Find:")
+        if ok and needle:
+            if not ed.find(needle):
+                ed.moveCursor(ed.textCursor().MoveOperation.Start)
+                ed.find(needle)
+
     def _toggle_editor_breakpoint(self) -> None:
         ed = self._current_editor()
         if ed:
@@ -771,9 +842,9 @@ class OctaLabMainWindow(QMainWindow):
     def open_file_dialog(self) -> None:
         fname, _ = QFileDialog.getOpenFileName(
             self,
-            "Open File",
+            "Open",
             str(self._current_dir),
-            "All Supported (*.m *.omlx *.json *.mat *.csv);;MATLAB / Octave Scripts (*.m);;OctaLab Live Scripts (*.omlx);;Simulink / OctaLink Models (*.json);;MAT Data (*.mat)",
+            "All Supported (*.m *.omlx *.json *.mat *.csv);;Scripts (*.m);;Live Scripts (*.omlx);;Simulink Models (*.json);;MAT-Files (*.mat)",
         )
         if fname:
             self.open_file(Path(fname))
@@ -800,8 +871,7 @@ class OctaLabMainWindow(QMainWindow):
 
     def _run_script_path(self, path: Path) -> None:
         p_oct = str(path.resolve()).replace("\\", "/").replace("'", "''")
-        self.command_window.append_command(f"run('{path.name}')")
-        self.bridge.execute_async(f"run('{p_oct}');")
+        self.run_command(f"run('{p_oct}');")
 
     def save_current_tab(self) -> None:
         w = self.center_tabs.currentWidget()
@@ -826,12 +896,12 @@ class OctaLabMainWindow(QMainWindow):
     def save_current_tab_as(self) -> None:
         w = self.center_tabs.currentWidget()
         if isinstance(w, MatlabCodeEditor):
-            fname, _ = QFileDialog.getSaveFileName(self, "Save Script As", str(self._current_dir / "untitled.m"), "MATLAB / Octave Script (*.m)")
+            fname, _ = QFileDialog.getSaveFileName(self, "Save As", str(self._current_dir / "untitled.m"), "Script (*.m)")
             if fname:
                 w.file_path = Path(fname)
                 self.save_current_tab()
         elif isinstance(w, LiveScriptEditor):
-            fname, _ = QFileDialog.getSaveFileName(self, "Save Live Script As", str(self._current_dir / "untitled.omlx"), "OctaLab Live Script (*.omlx)")
+            fname, _ = QFileDialog.getSaveFileName(self, "Save Live Script As", str(self._current_dir / "untitled.omlx"), "Live Script (*.omlx)")
             if fname:
                 w.file_path = Path(fname)
                 self.save_current_tab()
@@ -839,19 +909,18 @@ class OctaLabMainWindow(QMainWindow):
     def export_live_to_m(self) -> None:
         w = self.center_tabs.currentWidget()
         if not isinstance(w, LiveScriptEditor):
-            QMessageBox.information(self, "Live Script Export", "Open or select a Live Script (.omlx) tab first.")
+            QMessageBox.information(self, "Live Script Export", "Select a Live Script (.omlx) tab first.")
             return
         self.new_script("exported_live.m", w.export_to_m())
 
     def export_live_to_html(self) -> None:
         w = self.center_tabs.currentWidget()
         if not isinstance(w, LiveScriptEditor):
-            QMessageBox.information(self, "Live Script Export", "Open or select a Live Script (.omlx) tab first.")
+            QMessageBox.information(self, "Live Script Export", "Select a Live Script (.omlx) tab first.")
             return
-        fname, _ = QFileDialog.getSaveFileName(self, "Export Live Script to HTML", str(self._current_dir / "live_report.html"), "HTML Document (*.html)")
+        fname, _ = QFileDialog.getSaveFileName(self, "Export HTML", str(self._current_dir / "report.html"), "HTML (*.html)")
         if fname:
             Path(fname).write_text(w.export_to_html(), encoding="utf-8")
-            self.status_state.setText(f"Exported Live Script HTML to {Path(fname).name}")
 
     def open_variable_editor(self, varname: str) -> None:
         self.bridge.fetch_variable_async(varname)
@@ -859,6 +928,7 @@ class OctaLabMainWindow(QMainWindow):
     def _on_variable_ready(self, name: str, data: dict[str, Any]) -> None:
         if not data.get("ok"):
             self.command_window.append_output(f"Variable Editor: {data.get('error', 'cannot inspect')}\n", True)
+            self.command_window.finish_command()
             return
         existing = self._var_tabs.get(name)
         if existing is not None and self.center_tabs.indexOf(existing) >= 0:
@@ -869,11 +939,11 @@ class OctaLabMainWindow(QMainWindow):
             ve.cell_edited.connect(self._on_variable_cell_edited)
             ve.refresh_requested.connect(self.open_variable_editor)
             self._var_tabs[name] = ve
-            idx = self.center_tabs.addTab(ve, f"Var: {name}")
+            idx = self.center_tabs.addTab(ve, name)
             self.center_tabs.setCurrentIndex(idx)
 
     def _on_variable_cell_edited(self, varname: str, row1: int, col1: int, expr: str) -> None:
-        self.run_command(f"{varname}({row1}, {col1}) = {expr};", record_history=False)
+        self.run_command(f"{varname}({row1}, {col1}) = {expr};", record_history=False, echo=False)
 
     def _close_center_tab(self, index: int) -> None:
         w = self.center_tabs.widget(index)
@@ -894,19 +964,33 @@ class OctaLabMainWindow(QMainWindow):
                 self.toolstrip.setCurrentIndex(3)
 
     # ------------------------------------------------------------------
-    # Simulink (OctaLink) Embedded Workbench & Workspace Sync
+    # Simulink Start Page & Seamless Embedded Editor
     # ------------------------------------------------------------------
     def _ensure_simulink_panel(self) -> SimulinkPanel:
         if self._simulink_panel is None:
             self._simulink_panel = SimulinkPanel(octave_executable=str(self.install.cli_exe))
-            self._simulink_panel.octave_command_requested.connect(self.run_command)
+            self._simulink_panel._auto_sync_out = bool(self.settings.get("simulink_auto_sync", True))
+            self._simulink_panel.octave_command_requested.connect(lambda c: self.run_command(c, record_history=False, echo=False))
             self._simulink_panel.status_message.connect(self.status_state.setText)
         if self.center_tabs.indexOf(self._simulink_panel) < 0:
-            self.center_tabs.addTab(self._simulink_panel, "Simulink (OctaLink)")
+            self.center_tabs.addTab(self._simulink_panel, "Simulink")
         return self._simulink_panel
+
+    def open_simulink_start_page(self) -> None:
+        panel = self._ensure_simulink_panel()
+        panel.show_start_page()
+        self.center_tabs.setCurrentWidget(panel)
+        self.toolstrip.setCurrentIndex(4)
 
     def open_simulink_tab(self) -> None:
         panel = self._ensure_simulink_panel()
+        panel.show_editor()
+        self.center_tabs.setCurrentWidget(panel)
+        self.toolstrip.setCurrentIndex(4)
+
+    def new_simulink_model(self) -> None:
+        panel = self._ensure_simulink_panel()
+        panel.new_blank_model()
         self.center_tabs.setCurrentWidget(panel)
         self.toolstrip.setCurrentIndex(4)
 
@@ -935,10 +1019,10 @@ class OctaLabMainWindow(QMainWindow):
 
     def _pull_simulink_to_octave(self) -> None:
         panel = self._ensure_simulink_panel()
-        panel.pull_results_to_octave()
+        panel.pull_results_to_octave(silent=False)
 
     # ------------------------------------------------------------------
-    # Plots Gallery, Apps, Toolboxes & Command Finder
+    # Plots, Apps, Set Path, Preferences & Command Finder
     # ------------------------------------------------------------------
     def _run_plot_template(self, template: str, min_vars: int) -> None:
         sel = self._selected_vars
@@ -947,7 +1031,6 @@ class OctaLabMainWindow(QMainWindow):
         names = [v["name"] for v in sel[:2]]
         args = ", ".join(names)
         cmd = template.format(args=args, title=args, v0=names[0])
-        self.command_window.append_command(cmd)
         self.run_command(cmd)
 
     def import_data_dialog(self) -> None:
@@ -963,16 +1046,41 @@ class OctaLabMainWindow(QMainWindow):
             self.run_command(f"{vname} = readmatrix('{p_oct}');")
 
     def save_workspace_dialog(self) -> None:
-        fname, _ = QFileDialog.getSaveFileName(self, "Save Workspace", str(self._current_dir / "workspace.mat"), "MAT-file (*.mat)")
+        fname, _ = QFileDialog.getSaveFileName(self, "Save Workspace", str(self._current_dir / "workspace.mat"), "MAT-File (*.mat)")
         if fname:
             p_oct = fname.replace("\\", "/").replace("'", "''")
-            self.run_command(f"save('-mat', '{p_oct}'); fprintf('Workspace saved to {p_oct}\\n');")
+            self.run_command(f"save('-mat', '{p_oct}');")
 
     def create_new_variable(self) -> None:
-        name, ok = QInputDialog.getText(self, "New Workspace Variable", "Variable name:", text="x")
+        name, ok = QInputDialog.getText(self, "New Variable", "Variable name:", text="x")
         if ok and name.strip():
             self.run_command(f"{name.strip()} = 0;")
             self.open_variable_editor(name.strip())
+
+    def open_set_path(self) -> None:
+        dlg = SetPathDialog([str(self._current_dir)], self)
+        dlg.command_requested.connect(lambda c: self.run_command(c, record_history=False))
+        dlg.show()
+
+    def open_preferences(self) -> None:
+        dlg = PreferencesDialog(self.settings, self)
+        dlg.settings_applied.connect(self._on_preferences_applied)
+        dlg.exec()
+
+    def _on_preferences_applied(self, new_cfg: dict[str, Any]) -> None:
+        self.settings.update(new_cfg)
+        self.profile.save_settings(self.settings)
+        self._apply_theme(bool(new_cfg.get("dark_theme", False)))
+        fsize = int(new_cfg.get("editor_font_size", 10))
+        font = QFont("Cascadia Code", fsize)
+        font.setStyleHint(QFont.StyleHint.Monospace)
+        self.command_window.console.setFont(font)
+        for i in range(self.center_tabs.count()):
+            w = self.center_tabs.widget(i)
+            if isinstance(w, MatlabCodeEditor):
+                w.setFont(font)
+        if self._simulink_panel is not None:
+            self._simulink_panel._auto_sync_out = bool(new_cfg.get("simulink_auto_sync", True))
 
     def open_toolbox_manager(self) -> None:
         if self._toolbox_dialog is None:
@@ -1021,14 +1129,13 @@ class OctaLabMainWindow(QMainWindow):
         dlg.show()
 
     def _update_octc_status_badge(self, inst) -> None:
+        self.status_octc.setText("Coder" if inst else "Coder (Install)")
         if inst:
-            self.status_octc.setText(f"Compiler: octc {inst.version}")
-        else:
-            self.status_octc.setText("Compiler: octc (Click Apps → Compiler to install)")
+            self.status_octc.setToolTip(f"Native AOT Compiler & C11 Coder powered by octc {inst.version}")
 
     def _run_symbolic_demo(self) -> None:
         code = (
-            "%% Symbolic Math Toolbox Demo\n"
+            "%% Symbolic Math\n"
             "pkg load symbolic;\n"
             "syms s t w;\n"
             "f = exp(-2*t) * sin(w*t);\n"
@@ -1041,33 +1148,34 @@ class OctaLabMainWindow(QMainWindow):
 
     def open_command_finder(self) -> None:
         entries: list[tuple[str, str, Any]] = [
-            ("New Script (.m)", "File", lambda: self.new_script()),
-            ("New Live Script (.omlx)", "File", lambda: self.new_live_script()),
-            ("Open File...", "File", self.open_file_dialog),
-            ("Open Simulink (OctaLink) Block Editor", "Simulink", self.open_simulink_tab),
-            ("Simulink MWE: DC Motor (CTMS)", "Simulink", lambda: self.open_simulink_model("mwe_dc_motor")),
-            ("Simulink MWE: Cruise PI Controller", "Simulink", lambda: self.open_simulink_model("mwe_cruise_pi")),
-            ("Simulink MWE: Van der Pol Oscillator", "Simulink", lambda: self.open_simulink_model("mwe_van_der_pol")),
-            ("Simulink MWE: Inverted Pendulum", "Simulink", lambda: self.open_simulink_model("mwe_inverted_pendulum")),
-            ("Simulink MWE: Aircraft Pitch LQR", "Simulink", lambda: self.open_simulink_model("mwe_aircraft_pitch_lqr")),
-            ("Simulink MWE: House Heating Thermal", "Simulink", lambda: self.open_simulink_model("mwe_house_heating")),
-            ("Simulink MWE: Digital Motor (Stiff SDIRK4)", "Simulink", lambda: self.open_simulink_model("mwe_motor_position_digital")),
-            ("Control System Designer App", "App", self.open_control_designer),
-            ("Signal Analyzer & Filter Designer App", "App", self.open_signal_analyzer),
-            ("Curve Fitter App", "App", self.open_curve_fitter),
-            ("Application Compiler (mcc / octc Native Binary)", "Compiler", lambda: self.open_octc_compiler(mode="build")),
-            ("MATLAB Coder (codegen / octc Standalone C11)", "Compiler", lambda: self.open_octc_compiler(mode="emit-c")),
-            ("Add-On / Toolbox Manager", "Environment", self.open_toolbox_manager),
-            ("Toggle MATLAB Light / Dark Theme", "Environment", self.toggle_theme),
-            ("Clear Workspace (clear)", "Workspace", lambda: self.run_command("clear;")),
+            ("New Script", "File", lambda: self.new_script()),
+            ("New Live Script", "File", lambda: self.new_live_script()),
+            ("Open...", "File", self.open_file_dialog),
+            ("Simulink Start Page", "Simulink", self.open_simulink_start_page),
+            ("Blank Simulink Model", "Simulink", self.new_simulink_model),
+            ("DC Motor Control Model", "Simulink", lambda: self.open_simulink_model("mwe_dc_motor")),
+            ("Cruise Control PI Model", "Simulink", lambda: self.open_simulink_model("mwe_cruise_pi")),
+            ("Inverted Pendulum Model", "Simulink", lambda: self.open_simulink_model("mwe_inverted_pendulum")),
+            ("Aircraft Pitch LQR Model", "Simulink", lambda: self.open_simulink_model("mwe_aircraft_pitch_lqr")),
+            ("House Heating Thermal Model", "Simulink", lambda: self.open_simulink_model("mwe_house_heating")),
+            ("Control System Designer", "Apps", self.open_control_designer),
+            ("Signal Analyzer", "Apps", self.open_signal_analyzer),
+            ("Curve Fitter", "Apps", self.open_curve_fitter),
+            ("Application Compiler (mcc)", "Apps", lambda: self.open_octc_compiler(mode="build")),
+            ("MATLAB Coder (codegen)", "Apps", lambda: self.open_octc_compiler(mode="emit-c")),
+            ("Add-On Explorer", "Environment", self.open_toolbox_manager),
+            ("Set Path (pathtool)", "Environment", self.open_set_path),
+            ("Preferences", "Environment", self.open_preferences),
+            ("Toggle Light / Dark Theme", "Environment", self.toggle_theme),
+            ("Clear Workspace", "Workspace", lambda: self.run_command("clear;")),
             ("Clear Command Window (clc)", "Command", self.command_window.clear_console),
         ]
         for tb in TOOLBOX_CATALOG:
             pkg = tb.octave_pkg
             entries.append((
-                f"Load {tb.matlab_name} (pkg load {pkg})",
-                "Toolbox",
-                lambda p=pkg: self.run_command(f"pkg load {p}; fprintf('Loaded {p}.\\n');"),
+                f"Load {tb.matlab_name}",
+                "Toolboxes",
+                lambda p=pkg: self.run_command(f"pkg load {p};"),
             ))
         dlg = CommandFinderDialog(entries, self)
         initial = self.search_box.text().strip()
@@ -1082,10 +1190,10 @@ class OctaLabMainWindow(QMainWindow):
     def _show_layout_menu(self) -> None:
         menu = QMenu(self)
         for name, mode in (
-            ("Default (MATLAB 4-Panel)", "default"),
+            ("Default", "default"),
+            ("Two Column", "two_col"),
             ("Command Window Only", "command_only"),
-            ("Simulink Focus (Hide Side Docks)", "simulink_focus"),
-            ("Show All Docks", "default"),
+            ("Simulink Focus", "simulink_focus"),
         ):
             act = QAction(name, self)
             act.triggered.connect(lambda _c=False, m=mode: self.apply_layout(m))
@@ -1099,7 +1207,13 @@ class OctaLabMainWindow(QMainWindow):
             self.dock_history.show()
             self.center_tabs.show()
             self.command_window.show()
-            self.center_splitter.setSizes([460, 240])
+            self.center_splitter.setSizes([470, 230])
+        elif mode == "two_col":
+            self.dock_folder.show()
+            self.dock_workspace.show()
+            self.dock_history.hide()
+            self.center_tabs.show()
+            self.command_window.show()
         elif mode == "command_only":
             self.dock_folder.hide()
             self.dock_workspace.hide()
@@ -1112,7 +1226,7 @@ class OctaLabMainWindow(QMainWindow):
             self.dock_workspace.show()
             self.center_tabs.show()
             self.open_simulink_tab()
-            self.center_splitter.setSizes([600, 140])
+            self.center_splitter.setSizes([640, 120])
 
     def toggle_theme(self) -> None:
         self._apply_theme(not self._dark)
@@ -1122,6 +1236,7 @@ class OctaLabMainWindow(QMainWindow):
         app = QApplication.instance()
         if app is not None:
             app.setStyleSheet(MATLAB_DARK_QSS if dark else MATLAB_LIGHT_QSS)
+        self.command_window.set_dark(dark)
         for i in range(self.center_tabs.count()):
             w = self.center_tabs.widget(i)
             if isinstance(w, MatlabCodeEditor):

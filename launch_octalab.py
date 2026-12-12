@@ -210,6 +210,13 @@ def _cmd_smoke_test(outdir: Path, install) -> int:
         def capture_stage_2() -> None:
             app.processEvents()
             win.grab().save(str(outdir / "octalab_desktop_light.png"))
+            win.open_simulink_start_page()
+            app.processEvents()
+            QTimer.singleShot(400, capture_stage_2b)
+
+        def capture_stage_2b() -> None:
+            app.processEvents()
+            win.grab().save(str(outdir / "octalab_simulink_start.png"))
             win.open_simulink_model("mwe_dc_motor")
             app.processEvents()
             QTimer.singleShot(800, capture_stage_3)
