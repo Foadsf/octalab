@@ -104,6 +104,7 @@ def _cmd_eval(code: str, install, profile) -> int:
 def _cmd_headless_check(install) -> int:
     """Fast headless self-check used by CI & release artifact verification."""
     checks: dict = {}
+    errors: dict = {}
     with tempfile.TemporaryDirectory(prefix="octalab-hc-") as td:
         prof = ensure_profile(install.profile_tag, custom_root=Path(td) / "profile", reset=True)
         kernel = OctaveKernel(install=install, profile=prof, embed_figures=False)
@@ -111,12 +112,16 @@ def _cmd_headless_check(install) -> int:
             kernel.start()
             r1 = kernel.execute("disp(trace(magic(3))); disp(clip([-2, 0.5, 9], 0, 1));")
             checks["octave_and_shims"] = bool(r1.ok and "15" in r1.output)
+            if not checks["octave_and_shims"]:
+                errors["octave_and_shims"] = (r1.error or r1.output)[:400]
 
             r2 = kernel.execute(
                 "out = sim('mwe_dc_motor', 'StopTime', '1', 'Backend', 'python'); "
                 "fprintf('n=%d ch=%d\\n', numel(out.tout), columns(out.yout));"
             )
             checks["octalink_sim"] = bool(r2.ok and "n=201" in r2.output and "ch=2" in r2.output)
+            if not checks["octalink_sim"]:
+                errors["octalink_sim"] = (r2.error or r2.output)[:400]
 
             oc = discover_octc()
             if oc:
@@ -127,19 +132,31 @@ def _cmd_headless_check(install) -> int:
                     f"codegen('{str(prog).replace(chr(92), '/')}', '-o', '{str(out_c).replace(chr(92), '/')}');"
                 )
                 checks["octc_codegen"] = bool(r3.ok and out_c.is_file() and out_c.stat().st_size > 1000)
+                if not checks["octc_codegen"]:
+                    errors["octc_codegen"] = (r3.error or r3.output)[:400]
             else:
                 checks["octc_codegen"] = False
+                errors["octc_codegen"] = "octc binary not discovered"
+        except Exception as exc:
+            errors["kernel_start"] = str(exc)
+            checks.setdefault("octave_and_shims", False)
+            checks.setdefault("octalink_sim", False)
+            checks.setdefault("octc_codegen", False)
         finally:
             kernel.stop()
 
     try:
         import PyQt6.QtWidgets  # noqa: F401
         checks["pyqt6"] = True
-    except Exception:
+    except Exception as exc:
         checks["pyqt6"] = False
+        errors["pyqt6"] = str(exc)
 
     ok = all(checks.values())
-    print(json.dumps({"version": __version__, "octave": install.version_str, "checks": checks, "all_ok": ok}, indent=2))
+    payload = {"version": __version__, "octave": install.version_str, "checks": checks, "all_ok": ok}
+    if errors:
+        payload["errors"] = errors
+    print(json.dumps(payload, indent=2))
     return 0 if ok else 1
 
 

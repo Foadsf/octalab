@@ -10,9 +10,13 @@ ENV_DIR="$HERE/usr/env"
 export PYTHONUTF8=1
 export PYTHONNOUSERSITE=1
 export OCTALAB_BUNDLED=1
+export OCTAVE_HOME="$ENV_DIR"
 export OCTALAB_OCTAVE="$ENV_DIR/bin/octave-cli"
 export OCTALAB_OCTC="$HERE/usr/bin/octc"
 export PATH="$ENV_DIR/bin:$HERE/usr/bin:${PATH:-}"
+if [ -d "$ENV_DIR/etc/fonts" ]; then
+    export FONTCONFIG_PATH="$ENV_DIR/etc/fonts"
+fi
 # Note: Do NOT override QT_PLUGIN_PATH or prepend $ENV_DIR/lib to LD_LIBRARY_PATH;
 # pip PyQt6 carries its own Qt6 runtime/plugins and conda Octave uses $ORIGIN RPATHs.
 

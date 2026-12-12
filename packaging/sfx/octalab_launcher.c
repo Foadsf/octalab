@@ -124,8 +124,17 @@ static int ensure_parent_dir(const char *filepath) {
 
 static int is_safe_relpath(const char *rel) {
     if (!rel || rel[0] == '\0' || rel[0] == '/' || rel[0] == '\\') return 0;
-    if (strstr(rel, "..") != NULL) return 0;
-    if (strchr(rel, ':') != NULL) return 0;
+#ifdef _WIN32
+    if (rel[1] == ':') return 0;
+#endif
+    const char *p = rel;
+    while (*p) {
+        if (p[0] == '.' && p[1] == '.' && (p[2] == '\0' || p[2] == '/' || p[2] == '\\')) {
+            return 0;
+        }
+        while (*p && *p != '/' && *p != '\\') ++p;
+        while (*p == '/' || *p == '\\') ++p;
+    }
     return 1;
 }
 
@@ -238,11 +247,22 @@ static int unpack_payload(const uint8_t *comp, size_t comp_size, const char *des
             mkdir_p(full);
         } else if (etype == 'F') {
             ensure_parent_dir(full);
+#ifndef _WIN32
+            unlink(full);
+#endif
             FILE *fp = fopen(full, "wb");
-            if (!fp) { rc = -1; break; }
+            if (!fp) {
+                fprintf(stderr, "OctaLab unpack fopen failed (%d): %s\n", errno, rel);
+                rc = -1;
+                break;
+            }
             int wrc = sr_copy_to_file(&sr, fp, dlen);
             fclose(fp);
-            if (wrc != 0) { rc = -1; break; }
+            if (wrc != 0) {
+                fprintf(stderr, "OctaLab unpack write failed: %s\n", rel);
+                rc = -1;
+                break;
+            }
 #ifndef _WIN32
             if (mode) chmod(full, (mode_t)(mode & 0777));
 #else
@@ -256,11 +276,16 @@ static int unpack_payload(const uint8_t *comp, size_t comp_size, const char *des
             ensure_parent_dir(full);
 #ifndef _WIN32
             unlink(full);
-            if (symlink(target, full) != 0) { rc = -1; break; }
+            if (symlink(target, full) != 0) {
+                fprintf(stderr, "OctaLab unpack symlink failed (%d): %s -> %s\n", errno, rel, target);
+                rc = -1;
+                break;
+            }
 #else
             (void)target;
 #endif
         } else {
+            fprintf(stderr, "OctaLab unpack unknown entry type 0x%02x at %s\n", etype, rel);
             rc = -1;
             break;
         }
@@ -502,9 +527,28 @@ int main(int argc, char **argv) {
     snprintf(octc_exe, sizeof(octc_exe), "%s\\octc\\octc.exe", rt);
 
     SetEnvironmentVariableA("PYTHONUTF8", "1");
+    SetEnvironmentVariableA("PYTHONNOUSERSITE", "1");
+    SetEnvironmentVariableA("CONDA_DLL_SEARCH_MODIFICATION_ENABLE", "1");
     SetEnvironmentVariableA("OCTALAB_BUNDLED", "1");
     if (file_exists(oct_exe)) SetEnvironmentVariableA("OCTALAB_OCTAVE", oct_exe);
     if (file_exists(octc_exe)) SetEnvironmentVariableA("OCTALAB_OCTC", octc_exe);
+
+    char oct_home[4096];
+    snprintf(oct_home, sizeof(oct_home), "%s\\octave\\mingw64", rt);
+    if (file_exists(oct_home)) SetEnvironmentVariableA("OCTAVE_HOME", oct_home);
+
+    /* Prepend bundled conda-forge Python DLL dirs and Octave/octc dirs to PATH */
+    char old_path[16384];
+    DWORD old_len = GetEnvironmentVariableA("PATH", old_path, (DWORD)sizeof(old_path));
+    if (old_len >= sizeof(old_path)) old_len = 0;
+    old_path[old_len] = '\0';
+    char new_path[32768];
+    snprintf(
+        new_path, sizeof(new_path),
+        "%s\\env;%s\\env\\Library\\bin;%s\\env\\Library\\mingw-w64\\bin;%s\\env\\Scripts;%s\\octave\\mingw64\\bin;%s\\octc;%s",
+        rt, rt, rt, rt, rt, rt, old_path
+    );
+    SetEnvironmentVariableA("PATH", new_path);
 
     char cmdline[32768];
     cmdline[0] = '\0';
@@ -540,9 +584,19 @@ int main(int argc, char **argv) {
     snprintf(octc_exe, sizeof(octc_exe), "%s/octc/octc", rt);
 
     setenv("PYTHONUTF8", "1", 1);
+    setenv("PYTHONNOUSERSITE", "1", 1);
     setenv("OCTALAB_BUNDLED", "1", 1);
     if (file_exists(oct_exe)) setenv("OCTALAB_OCTAVE", oct_exe, 1);
     if (file_exists(octc_exe)) setenv("OCTALAB_OCTC", octc_exe, 1);
+
+    char oct_home[4096];
+    snprintf(oct_home, sizeof(oct_home), "%s/env", rt);
+    setenv("OCTAVE_HOME", oct_home, 1);
+
+    const char *old_path = getenv("PATH");
+    char new_path[16384];
+    snprintf(new_path, sizeof(new_path), "%s/env/bin:%s/octc:%s", rt, rt, old_path ? old_path : "/usr/bin:/bin");
+    setenv("PATH", new_path, 1);
 
     char **new_argv = (char **)calloc((size_t)(argc + 3), sizeof(char *));
     if (!new_argv) return 1;

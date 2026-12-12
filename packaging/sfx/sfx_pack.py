@@ -34,6 +34,16 @@ def _iter_entries(root: Path):
         if rel_dir != Path("."):
             st = os.lstat(base)
             yield (rel_dir.as_posix(), "D", stat.S_IMODE(st.st_mode), base)
+        # Preserve directory symlinks (e.g. macOS QtCore.framework/Versions/Current -> A)
+        kept_dirs: list[str] = []
+        for dname in dirnames:
+            dp = base / dname
+            st = os.lstat(dp)
+            if stat.S_ISLNK(st.st_mode):
+                yield (dp.relative_to(root).as_posix(), "L", 0o777, os.readlink(dp))
+            else:
+                kept_dirs.append(dname)
+        dirnames[:] = kept_dirs
         for name in filenames:
             p = base / name
             rel = p.relative_to(root).as_posix()
