@@ -66,7 +66,7 @@ Tagging `v<version>` triggers [`.github/workflows/release.yml`](.github/workflow
 ## Quick Start (From Source)
 
 ```bash
-git clone --recursive <repo-url>
+git clone --recursive https://github.com/Foadsf/octalab
 python -m pip install -e .
 python launch_octalab.py
 ```
