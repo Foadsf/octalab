@@ -54,6 +54,7 @@ mkdir -p AppDir/usr/bin AppDir/usr/share/octalab
     python=3.12 \
     octave \
     gnuplot \
+    fonts-conda-forge \
     numpy \
     matplotlib-base \
     scipy \

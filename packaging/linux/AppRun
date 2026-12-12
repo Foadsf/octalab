@@ -13,8 +13,8 @@ export OCTALAB_BUNDLED=1
 export OCTALAB_OCTAVE="$ENV_DIR/bin/octave-cli"
 export OCTALAB_OCTC="$HERE/usr/bin/octc"
 export PATH="$ENV_DIR/bin:$HERE/usr/bin:${PATH:-}"
-export QT_PLUGIN_PATH="$ENV_DIR/lib/qt6/plugins:${QT_PLUGIN_PATH:-}"
-export LD_LIBRARY_PATH="$ENV_DIR/lib:${LD_LIBRARY_PATH:-}"
+# Note: Do NOT override QT_PLUGIN_PATH or prepend $ENV_DIR/lib to LD_LIBRARY_PATH;
+# pip PyQt6 carries its own Qt6 runtime/plugins and conda Octave uses $ORIGIN RPATHs.
 
 # Vendor-agnostic OpenGL fallback for VMs, headless runners, or broken GPU drivers
 if [ "${OCTALAB_SOFTWARE_GL:-}" = "1" ]; then
