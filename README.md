@@ -50,7 +50,20 @@ Applying the zero-fork, isolated-profile philosophy of [FreeCAD NX-Style](https:
 
 ---
 
-## Quick Start
+## Monolithic Portable Releases (Download & Run — Zero Archives, Zero Installers)
+
+Tagging `v<version>` triggers [`.github/workflows/release.yml`](.github/workflows/release.yml), which builds and verifies six hardware/vendor-agnostic, single-file monolithic portable executables on clean native runners (plus `SHA256SUMS.txt`) — **no `.zip`, `.tar.gz`, `.7z`, `.dmg`, or helper/runner scripts**:
+
+| Platform & Arch | Single-File Executable | Bundled Inside |
+|---|---|---|
+| Windows x86_64 | `OctaLab-<ver>-windows-x86_64.exe` | Static MSVC `/MT` + zstd SFX carrying GNU Octave + Python 3.12 + PyQt6 + OctaLab + OctaLink + `octc-windows-x64.exe` |
+| Windows arm64 | `OctaLab-<ver>-windows-arm64.exe` | Native ARM64 static MSVC `/MT` + zstd SFX carrying GNU Octave + Python + PyQt6 + OctaLab + OctaLink + native `octc-windows-arm64.exe` |
+| Linux x86_64 | `OctaLab-<ver>-linux-x86_64.AppImage` | Single zstd AppImage carrying relocatable GNU Octave + Python 3.12 + PyQt6 + OctaLab + OctaLink + static `octc-linux-x64` (auto Mesa software GL fallback) |
+| Linux aarch64 | `OctaLab-<ver>-linux-aarch64.AppImage` | Native ARM64 single zstd AppImage carrying relocatable GNU Octave + Python 3.12 + PyQt6 + OctaLab + OctaLink + static `octc-linux-arm64` |
+| macOS Apple Silicon | `OctaLab-<ver>-macos-arm64` | Single ad-hoc signed Mach-O (`__DATA,__octalab_sfx`) carrying relocatable GNU Octave + Python 3.12 + PyQt6 + OctaLab + OctaLink + native `octc-macos-arm64` |
+| macOS Intel | `OctaLab-<ver>-macos-x86_64` | Single ad-hoc signed Mach-O (`__DATA,__octalab_sfx`) carrying relocatable GNU Octave + Python 3.12 + PyQt6 + OctaLab + OctaLink + native `octc-macos-x64` |
+
+## Quick Start (From Source)
 
 ```bash
 git clone --recursive <repo-url>

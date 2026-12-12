@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Entrypoint inside OctaLab-<ver>-linux-<arch>.AppImage.
+# Hardware/vendor-agnostic: detects missing/broken OpenGL and falls back to Mesa software GL.
+set -euo pipefail
+
+HERE="$(dirname "$(readlink -f "$0")")"
+ENV_DIR="$HERE/usr/env"
+
+export PYTHONUTF8=1
+export PYTHONNOUSERSITE=1
+export OCTALAB_BUNDLED=1
+export OCTALAB_OCTAVE="$ENV_DIR/bin/octave-cli"
+export OCTALAB_OCTC="$HERE/usr/bin/octc"
+export PATH="$ENV_DIR/bin:$HERE/usr/bin:${PATH:-}"
+export QT_PLUGIN_PATH="$ENV_DIR/lib/qt6/plugins:${QT_PLUGIN_PATH:-}"
+export LD_LIBRARY_PATH="$ENV_DIR/lib:${LD_LIBRARY_PATH:-}"
+
+# Vendor-agnostic OpenGL fallback for VMs, headless runners, or broken GPU drivers
+if [ "${OCTALAB_SOFTWARE_GL:-}" = "1" ]; then
+    export LIBGL_ALWAYS_SOFTWARE=1
+    export QT_OPENGL=software
+elif [ "${OCTALAB_SOFTWARE_GL:-}" != "0" ] && [ -n "${DISPLAY:-}" ]; then
+    if ! "$ENV_DIR/bin/python" -c "
+import os
+from PyQt6.QtGui import QOffscreenSurface, QOpenGLContext
+from PyQt6.QtWidgets import QApplication
+app = QApplication([])
+ctx = QOpenGLContext()
+ok = ctx.create()
+if ok:
+    surf = QOffscreenSurface(); surf.create()
+    ok = ctx.makeCurrent(surf)
+raise SystemExit(0 if ok else 1)
+" >/dev/null 2>&1; then
+        export LIBGL_ALWAYS_SOFTWARE=1
+        export QT_OPENGL=software
+    fi
+fi
+
+exec "$ENV_DIR/bin/python" "$HERE/usr/share/octalab/launch_octalab.py" "$@"

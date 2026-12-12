@@ -54,6 +54,11 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--theme", choices=("light", "dark"), help="Start with MATLAB Light or R2025a Dark theme.")
     p.add_argument("--eval", metavar="CODE", help="Run MATLAB/Octave code headlessly in the isolated kernel and exit.")
     p.add_argument(
+        "--headless-check",
+        action="store_true",
+        help="Verify bundled GNU Octave, OctaLink, octc, MATLAB compat shims, and PyQt6 headlessly.",
+    )
+    p.add_argument(
         "--smoke-test",
         metavar="OUTDIR",
         help="Run end-to-end automated self-test (kernel, shims, figure capture, sim(), GUI screenshots) in a throwaway profile.",
@@ -94,6 +99,48 @@ def _cmd_eval(code: str, install, profile) -> int:
         return 0 if res.ok else 1
     finally:
         kernel.stop()
+
+
+def _cmd_headless_check(install) -> int:
+    """Fast headless self-check used by CI & release artifact verification."""
+    checks: dict = {}
+    with tempfile.TemporaryDirectory(prefix="octalab-hc-") as td:
+        prof = ensure_profile(install.profile_tag, custom_root=Path(td) / "profile", reset=True)
+        kernel = OctaveKernel(install=install, profile=prof, embed_figures=False)
+        try:
+            kernel.start()
+            r1 = kernel.execute("disp(trace(magic(3))); disp(clip([-2, 0.5, 9], 0, 1));")
+            checks["octave_and_shims"] = bool(r1.ok and "15" in r1.output)
+
+            r2 = kernel.execute(
+                "out = sim('mwe_dc_motor', 'StopTime', '1', 'Backend', 'python'); "
+                "fprintf('n=%d ch=%d\\n', numel(out.tout), columns(out.yout));"
+            )
+            checks["octalink_sim"] = bool(r2.ok and "n=201" in r2.output and "ch=2" in r2.output)
+
+            oc = discover_octc()
+            if oc:
+                prog = Path(td) / "hc_octc.m"
+                out_c = Path(td) / "hc_octc.c"
+                prog.write_text("disp(trace(magic(3)));\n", encoding="utf-8")
+                r3 = kernel.execute(
+                    f"codegen('{str(prog).replace(chr(92), '/')}', '-o', '{str(out_c).replace(chr(92), '/')}');"
+                )
+                checks["octc_codegen"] = bool(r3.ok and out_c.is_file() and out_c.stat().st_size > 1000)
+            else:
+                checks["octc_codegen"] = False
+        finally:
+            kernel.stop()
+
+    try:
+        import PyQt6.QtWidgets  # noqa: F401
+        checks["pyqt6"] = True
+    except Exception:
+        checks["pyqt6"] = False
+
+    ok = all(checks.values())
+    print(json.dumps({"version": __version__, "octave": install.version_str, "checks": checks, "all_ok": ok}, indent=2))
+    return 0 if ok else 1
 
 
 def _cmd_smoke_test(outdir: Path, install) -> int:
@@ -227,6 +274,9 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 1
     install = installs[0]
+
+    if args.headless_check:
+        return _cmd_headless_check(install)
 
     if args.smoke_test:
         return _cmd_smoke_test(Path(args.smoke_test), install)

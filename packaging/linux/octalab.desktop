@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=OctaLab
+GenericName=MATLAB & Simulink-Style Scientific Computing IDE
+Comment=MATLAB, Simulink, Compiler & Coder-style IDE on GNU Octave + OctaLink + octc
+Exec=AppRun %F
+Icon=octalab
+Terminal=false
+Categories=Development;Science;Math;Engineering;
+MimeType=text/x-matlab;text/x-octave;
+X-AppImage-Version=@VERSION@

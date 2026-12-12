@@ -1,0 +1,270 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Monolithic, hardware/vendor-agnostic, download-and-run release binaries for
+# every major OS and architecture. ZERO ZIP/tarball/archive files to unpack,
+# ZERO installers, ZERO helper/runner scripts required by the user.
+#
+# Release assets published directly:
+#   - OctaLab-<ver>-windows-x86_64.exe      (static MSVC /MT + zstd payload)
+#   - OctaLab-<ver>-windows-arm64.exe       (native ARM64 static MSVC /MT)
+#   - OctaLab-<ver>-linux-x86_64.AppImage   (single executable zstd AppImage)
+#   - OctaLab-<ver>-linux-aarch64.AppImage  (native ARM64 single AppImage)
+#   - OctaLab-<ver>-macos-arm64             (single ad-hoc signed Mach-O binary)
+#   - OctaLab-<ver>-macos-x86_64            (single ad-hoc signed Mach-O binary)
+#   - SHA256SUMS.txt
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - "packaging/**"
+      - ".github/workflows/release.yml"
+      - "launch_octalab.py"
+  workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+permissions:
+  contents: read
+
+env:
+  PYTHONUTF8: "1"
+
+jobs:
+  meta:
+    name: Version & Tag Check
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        run: |
+          version="$(python3 packaging/bundle.py version)"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [ "${GITHUB_REF_TYPE}" = "tag" ] && [ "${GITHUB_REF_NAME}" != "v$version" ]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} does not match octalab/__init__.py version $version"
+            exit 1
+          fi
+          echo "Building monolithic OctaLab $version"
+
+  build-windows:
+    name: Build Windows (${{ matrix.arch }})
+    needs: meta
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86_64, msvc: x64 }
+          - { arch: arm64,  msvc: amd64_arm64 }
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: ${{ matrix.msvc }}
+      - name: Build single-file monolithic executable (.exe)
+        shell: pwsh
+        run: packaging/windows/build.ps1 -Arch ${{ matrix.arch }} -Out dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-${{ matrix.arch }}
+          path: dist/OctaLab-*-windows-${{ matrix.arch }}.exe
+          compression-level: 0
+          retention-days: 7
+
+  build-linux:
+    name: Build Linux (${{ matrix.arch }})
+    needs: meta
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86_64,  runner: ubuntu-24.04 }
+          - { arch: aarch64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Install AppImage build helpers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            curl desktop-file-utils libfuse2t64 libegl1 libgl1 libxkbcommon-x11-0
+      - name: Build single-file monolithic executable (.AppImage)
+        run: |
+          desktop-file-validate packaging/linux/octalab.desktop
+          bash packaging/linux/build.sh ${{ matrix.arch }} dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-${{ matrix.arch }}
+          path: dist/OctaLab-*-linux-${{ matrix.arch }}.AppImage
+          compression-level: 0
+          retention-days: 7
+
+  build-macos:
+    name: Build macOS (${{ matrix.arch }})
+    needs: meta
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: arm64,  runner: macos-15 }
+          - { arch: x86_64, runner: macos-15-intel }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Build single-file monolithic Mach-O executable
+        run: bash packaging/macos/build.sh ${{ matrix.arch }} dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-${{ matrix.arch }}
+          path: dist/OctaLab-*-macos-${{ matrix.arch }}
+          compression-level: 0
+          retention-days: 7
+
+  # --------------------------------------------------------------------------
+  # End-to-end verification of every downloaded bare monolithic binary on a
+  # clean native runner (no repo checkout, no Python/Octave/octc preinstalled!)
+  # --------------------------------------------------------------------------
+  verify-windows:
+    name: Verify Windows (${{ matrix.arch }})
+    needs: [meta, build-windows]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86_64, runner: windows-latest }
+          - { arch: arm64,  runner: windows-11-arm }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-${{ matrix.arch }}
+          path: dl
+      - name: Run downloaded monolithic .exe directly (zero install, zero unpack)
+        shell: pwsh
+        run: |
+          $Exe = (Get-ChildItem dl -Filter "OctaLab-*.exe" | Select-Object -First 1).FullName
+          Write-Host "Verifying $Exe"
+          & $Exe --list | Out-Host
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $Exe --headless-check | Out-Host
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $Exe --smoke-test "$env:RUNNER_TEMP\octalab_smoke" | Out-Host
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: verify-windows-${{ matrix.arch }}
+          path: ${{ runner.temp }}/octalab_smoke
+          retention-days: 7
+
+  verify-linux:
+    name: Verify Linux (${{ matrix.arch }})
+    needs: [meta, build-linux]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86_64,  runner: ubuntu-24.04 }
+          - { arch: aarch64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-${{ matrix.arch }}
+          path: dl
+      - name: Install minimal Xvfb for headless GUI verification
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb libegl1 libgl1 libxkbcommon-x11-0
+      - name: Run downloaded monolithic .AppImage directly (FUSE-free compatible)
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: |
+          IMG="$(ls dl/OctaLab-*.AppImage)"
+          chmod +x "$IMG"
+          "$IMG" --list
+          "$IMG" --headless-check
+          xvfb-run -a -s "-screen 0 1440x900x24" "$IMG" --smoke-test "$RUNNER_TEMP/octalab_smoke"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: verify-linux-${{ matrix.arch }}
+          path: ${{ runner.temp }}/octalab_smoke
+          retention-days: 7
+
+  verify-macos:
+    name: Verify macOS (${{ matrix.arch }})
+    needs: [meta, build-macos]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: arm64,  runner: macos-15 }
+          - { arch: x86_64, runner: macos-15-intel }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos-${{ matrix.arch }}
+          path: dl
+      - name: Run downloaded monolithic Mach-O binary directly
+        run: |
+          BIN="$(ls dl/OctaLab-*-macos-*)"
+          chmod +x "$BIN"
+          file "$BIN"
+          codesign --verify --verbose "$BIN"
+          "$BIN" --list
+          "$BIN" --headless-check
+          QT_QPA_PLATFORM=offscreen "$BIN" --smoke-test "$RUNNER_TEMP/octalab_smoke"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: verify-macos-${{ matrix.arch }}
+          path: ${{ runner.temp }}/octalab_smoke
+          retention-days: 7
+
+  release:
+    name: Publish Monolithic Binaries
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [meta, verify-windows, verify-linux, verify-macos]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: "{windows,linux,macos}-*"
+          path: dist
+          merge-multiple: true
+      - name: Verify zero archive files & generate SHA256SUMS.txt
+        working-directory: dist
+        run: |
+          if ls *.zip *.tar.gz *.tgz *.7z *.dmg 2>/dev/null; then
+            echo "::error::Archive/disk-image files must NOT be shipped; bare monolithic executables only."
+            exit 1
+          fi
+          sha256sum OctaLab-* > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - name: Create GitHub Release with bare monolithic executables
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" \
+            --verify-tag \
+            --generate-notes \
+            --title "OctaLab ${{ needs.meta.outputs.version }}" \
+            dist/*

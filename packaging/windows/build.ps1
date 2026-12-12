@@ -1,0 +1,138 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+<#
+.SYNOPSIS
+Build OctaLab-<version>-windows-<arch>.exe: ONE bare, monolithic portable executable
+carrying unmodified GNU Octave, Python 3.12 + PyQt6 + NumPy + Matplotlib + SciPy +
+SymPy, OctaLab, vendor/octalink, and monolithic octc.exe.
+
+.DESCRIPTION
+Zero ZIPs, zero installers, zero external VC++ redistributables (statically linked /MT).
+Run from a Visual Studio developer environment (vcvarsall x64 or amd64_arm64):
+    pwsh packaging/windows/build.ps1 -Arch x86_64 -Out dist
+    pwsh packaging/windows/build.ps1 -Arch arm64  -Out dist
+#>
+param(
+    [Parameter(Mandatory)][ValidateSet("x86_64", "arm64")][string]$Arch,
+    [Parameter(Mandatory)][string]$Out
+)
+
+$ErrorActionPreference = "Stop"
+$Root = (Resolve-Path "$PSScriptRoot/../..").Path
+$Work = if ($env:WORK) { $env:WORK } else { Join-Path $Root "build/release-windows-$Arch" }
+$Version = (python "$Root/packaging/bundle.py" version).Trim()
+$Name = "OctaLab-$Version-windows-$Arch"
+
+New-Item -ItemType Directory -Force $Out, $Work | Out-Null
+$Out = (Resolve-Path $Out).Path
+
+function Invoke-Checked([string]$Label, [scriptblock]$Block) {
+    & $Block
+    if ($LASTEXITCODE -ne 0) { throw "$Label failed with exit code $LASTEXITCODE" }
+}
+
+$Payload = Join-Path $Work "payload"
+if (Test-Path $Payload) { Remove-Item -Recurse -Force $Payload }
+New-Item -ItemType Directory -Force (Join-Path $Payload "octc"), (Join-Path $Payload "octalab") | Out-Null
+
+# 1. Assemble relocatable Python 3.12 + PyQt6 + scientific stack via micromamba
+$MambaExe = Join-Path $Work "micromamba.exe"
+if (-not (Test-Path $MambaExe)) {
+    $MambaTar = Join-Path $Work "micromamba.tar.bz2"
+    Invoke-WebRequest "https://micro.mamba.pm/api/micromamba/win-64/latest" -OutFile $MambaTar
+    Invoke-Checked "extract micromamba" { tar -xf $MambaTar -C $Work "Library/bin/micromamba.exe" }
+    Copy-Item (Join-Path $Work "Library/bin/micromamba.exe") $MambaExe -Force
+}
+
+$EnvDir = Join-Path $Payload "env"
+Invoke-Checked "micromamba create" {
+    & $MambaExe create -y -p $EnvDir -c conda-forge --override-channels --platform win-64 `
+        python=3.12 numpy matplotlib-base scipy sympy pip zstandard
+}
+Invoke-Checked "pip PyQt6" {
+    & (Join-Path $EnvDir "python.exe") -m pip install --no-cache-dir "PyQt6>=6.6"
+}
+
+# 1b. Fetch official unmodified portable GNU Octave Windows release (.7z)
+$OctaveVer = if ($env:OCTAVE_VERSION) { $env:OCTAVE_VERSION } else { "11.3.0" }
+$Octave7z = Join-Path $Work "octave-$OctaveVer-w64.7z"
+if (-not (Test-Path $Octave7z)) {
+    $OctaveUrl = "https://ftpmirror.gnu.org/gnu/octave/windows/octave-$OctaveVer-w64.7z"
+    Write-Host "Downloading official GNU Octave $OctaveVer portable archive..."
+    Invoke-WebRequest $OctaveUrl -OutFile $Octave7z
+}
+$SevenZip = (Get-Command 7z -ErrorAction SilentlyContinue).Source
+if (-not $SevenZip -and (Test-Path "$env:ProgramFiles\7-Zip\7z.exe")) { $SevenZip = "$env:ProgramFiles\7-Zip\7z.exe" }
+if (-not $SevenZip) { throw "7-Zip (7z.exe) is required on the build runner to unpack GNU Octave's .7z" }
+
+$OctUnpack = Join-Path $Work "octave_unpack"
+if (Test-Path $OctUnpack) { Remove-Item -Recurse -Force $OctUnpack }
+Invoke-Checked "7z extract Octave" { & $SevenZip x -y -bso0 -bsp0 "-o$OctUnpack" $Octave7z }
+$OctTop = Get-ChildItem $OctUnpack -Directory | Select-Object -First 1
+if (-not $OctTop -or -not (Test-Path (Join-Path $OctTop.FullName "mingw64/bin/octave-cli.exe"))) {
+    throw "Expected mingw64/bin/octave-cli.exe inside $Octave7z"
+}
+Move-Item $OctTop.FullName (Join-Path $Payload "octave")
+
+# Trim build-only caches
+Get-ChildItem $EnvDir -Recurse -Directory -Include "__pycache__" -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+
+# 2. Fetch SHA-256-verified monolithic octc binary for target Windows architecture
+Invoke-Checked "fetch octc" {
+    python "$Root/packaging/bundle.py" fetch-octc "windows-$Arch" (Join-Path $Payload "octc/octc.exe")
+}
+
+# 3. Stage OctaLab + unmodified vendor/octalink + vendor/octc
+Invoke-Checked "stage octalab" {
+    python "$Root/packaging/bundle.py" stage (Join-Path $Payload "octalab")
+}
+
+# 4. Fetch SHA-256-verified zstd 1.5.7 decompressor sources & compile static MSVC /MT launcher
+Invoke-Checked "fetch zstd" {
+    python "$Root/packaging/bundle.py" fetch-zstd $Work
+}
+
+$ZstdLib = Join-Path $Work "zstd-1.5.7/lib"
+$ZstdSrcs = @(
+    "$ZstdLib/common/debug.c",
+    "$ZstdLib/common/entropy_common.c",
+    "$ZstdLib/common/error_private.c",
+    "$ZstdLib/common/fse_decompress.c",
+    "$ZstdLib/common/xxhash.c",
+    "$ZstdLib/common/zstd_common.c",
+    "$ZstdLib/decompress/huf_decompress.c",
+    "$ZstdLib/decompress/zstd_ddict.c",
+    "$ZstdLib/decompress/zstd_decompress.c",
+    "$ZstdLib/decompress/zstd_decompress_block.c"
+)
+
+$ObjDir = Join-Path $Work "obj"
+New-Item -ItemType Directory -Force $ObjDir | Out-Null
+$StubExe = Join-Path $Work "octalab_stub.exe"
+
+Invoke-Checked "cl static launcher" {
+    & cl.exe /nologo /O2 /MT /DZSTD_DISABLE_ASM `
+        "/I$ZstdLib" "/I$ZstdLib/common" "/I$ZstdLib/decompress" `
+        "/Fo$ObjDir\" "/Fe$StubExe" `
+        "$Root/packaging/sfx/octalab_launcher.c" @ZstdSrcs `
+        user32.lib
+}
+
+# Verify zero dynamic VC++ / UCRT runtime dependency (hardware & OS agnostic)
+$Deps = & dumpbin.exe /dependents $StubExe | Out-String
+Write-Host $Deps
+if ($Deps -match "vcruntime|msvcp|ucrtbase") {
+    throw "Dynamic VC++/UCRT runtime dependency detected in $StubExe!"
+}
+
+# 5. Append zstd-compressed payload + 96-byte footer -> ONE monolithic portable .exe
+$FinalExe = Join-Path $Out "$Name.exe"
+Invoke-Checked "sfx pack" {
+    & (Join-Path $EnvDir "python.exe") "$Root/packaging/sfx/sfx_pack.py" `
+        --src $Payload `
+        --version $Version `
+        --stub $StubExe `
+        --level 15 `
+        --out $FinalExe
+}
+
+Get-Item $FinalExe | Format-Table Name, Length

@@ -1,0 +1,90 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHONUTF8: "1"
+
+jobs:
+  test-linux:
+    name: Test (Linux x86_64)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install GNU Octave and Qt headless libs
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            octave gnuplot libegl1 libgl1 libxkbcommon-x11-0 libxcb-cursor0 xvfb
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev,apps]" zstandard
+      - name: Install verified octc binary into isolated OctaLab tools dir
+        run: python launch_octalab.py --install-octc
+      - name: Run unit, kernel, Simulink (OctaLink), and octc tests
+        run: |
+          python launch_octalab.py --list
+          xvfb-run -a python -m pytest -v tests/test_octalab.py
+      - name: Validate packaging scripts and C SFX launcher syntax
+        run: |
+          python packaging/bundle.py version
+          python -m py_compile packaging/bundle.py packaging/sfx/sfx_pack.py launch_octalab.py
+
+  test-windows:
+    name: Test (Windows x86_64)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev,apps]" zstandard
+      - name: Install verified octc binary
+        run: python launch_octalab.py --install-octc
+      - name: Run discovery, profile, GUI, OctaLink, and octc unit checks
+        run: |
+          python -m pytest -v tests/test_octalab.py -k "not live_kernel and not kernel_math and not compat_shims and not simulink_cli and not live_native"
+
+  test-macos:
+    name: Test (macOS arm64)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install GNU Octave via Homebrew
+        run: brew install octave gnuplot
+      - name: Install Python dependencies
+        run: |
+          python3 -m pip install --upgrade pip
+          python3 -m pip install -e ".[dev,apps]" zstandard
+      - name: Install verified octc binary
+        run: python3 launch_octalab.py --install-octc
+      - name: Run full test suite
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          python3 launch_octalab.py --list
+          python3 -m pytest -v tests/test_octalab.py
