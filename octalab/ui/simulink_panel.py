@@ -261,13 +261,17 @@ class SimulinkPanel(QWidget):
         target: Path | None = None
         if raw.is_file():
             target = raw.resolve()
-        elif self.octalink_dir:
-            for cand in (
-                self.octalink_dir / "examples" / str(model_spec),
-                self.octalink_dir / "examples" / f"{model_spec}.json",
-            ):
-                if cand.is_file():
-                    target = cand.resolve()
+        else:
+            for base in (Path.cwd(), self.octalink_dir / "examples" if self.octalink_dir else Path.cwd()):
+                for cand in (
+                    base / str(model_spec),
+                    base / f"{model_spec}.json",
+                    base / f"{model_spec}.slx",
+                ):
+                    if cand.is_file():
+                        target = cand.resolve()
+                        break
+                if target:
                     break
         if not target:
             self.status_message.emit(f"Model not found: {model_spec}")
@@ -367,6 +371,10 @@ class SimulinkPanel(QWidget):
             f"clear __octalab_tmp__; delete('{p_oct}');"
         )
         self.octave_command_requested.emit(code)
+
+    def set_dark_theme(self, dark: bool) -> None:
+        if self.octalink_win and hasattr(self.octalink_win, "set_dark_theme"):
+            self.octalink_win.set_dark_theme(bool(dark))
 
     def run_active_model(self) -> None:
         self.stack.setCurrentIndex(1)

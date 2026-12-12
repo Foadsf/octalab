@@ -38,8 +38,11 @@ from octalab.ui.apps import (
     CommandFinderDialog,
     ControlDesignerDialog,
     CurveFitterDialog,
+    DocBrowserDialog,
+    ImportDataDialog,
     OctcCompilerDialog,
     PreferencesDialog,
+    ProfilerDialog,
     SetPathDialog,
     SignalAnalyzerDialog,
     ToolboxManagerDialog,
@@ -331,7 +334,7 @@ class OctaLabMainWindow(QMainWindow):
         ])))
 
         lay.addWidget(self._ribbon_section("RESOURCES", self._hbox([
-            self._large_btn("Help", "help", lambda: self.run_command("octalab_ver;"), "Version & Toolbox Summary"),
+            self._large_btn("Help", "help", lambda: self.open_doc_browser(""), "Open Documentation Browser (doc)"),
         ])))
         lay.addStretch()
         return tab
@@ -391,7 +394,8 @@ class OctaLabMainWindow(QMainWindow):
             self._large_btn("MATLAB\nCoder", "compiler", lambda: self.open_octc_compiler(mode="emit-c"), "Generate standalone C11 code (codegen / octc)"),
         ])))
 
-        lay.addWidget(self._ribbon_section("ADD-ONS & SYMBOLIC", self._hbox([
+        lay.addWidget(self._ribbon_section("ADD-ONS & ANALYSIS", self._hbox([
+            self._large_btn("MATLAB\nProfiler", "run", self.run_and_time_active_editor, "Run and Time active script with live Profiler"),
             self._large_btn("Add-On\nExplorer", "toolbox", self.open_toolbox_manager, "Manage Toolboxes (Octave Forge packages)"),
             self._large_btn("Symbolic\nMath", "live_script", self._run_symbolic_demo, "Symbolic Calculus & Laplace Transforms"),
         ])))
@@ -425,6 +429,7 @@ class OctaLabMainWindow(QMainWindow):
         lay.addWidget(self._ribbon_section("RUN", self._hbox([
             self._large_btn("Run", "run", self.run_active_editor, "Run active script (F5)"),
             self._large_btn("Run\nSection", "run_section", self.run_active_section, "Run current %% section (Ctrl+Enter)"),
+            self._large_btn("Run and\nTime", "bode", self.run_and_time_active_editor, "Profile active script in MATLAB Profiler"),
             self._large_btn("Stop", "stop", self.interrupt_octave, "Interrupt execution (Ctrl+C)"),
         ])))
 
@@ -702,11 +707,12 @@ class OctaLabMainWindow(QMainWindow):
                 continue
             existing = self._figure_tabs.get(h)
             if existing is not None and self.center_tabs.indexOf(existing) >= 0:
-                existing.update_figure(title, png)
+                existing.update_figure(title, png, fig_meta=fig)
                 self.center_tabs.setCurrentWidget(existing)
             else:
-                viewer = FigureViewerWidget(h, title, png)
+                viewer = FigureViewerWidget(h, title, png, fig_meta=fig)
                 viewer.export_requested.connect(self._export_figure)
+                viewer.command_requested.connect(lambda c: self.run_command(c, record_history=False, echo=False))
                 self._figure_tabs[h] = viewer
                 idx = self.center_tabs.addTab(viewer, f"Figure {h}")
                 self.center_tabs.setCurrentIndex(idx)
@@ -736,6 +742,8 @@ class OctaLabMainWindow(QMainWindow):
                 self.open_variable_editor(str(name))
         elif kind == "compiler":
             self.open_octc_compiler(mode=str(payload.get("mode", "build")))
+        elif kind == "open_doc":
+            self.open_doc_browser(str(payload.get("topic", "")))
         elif kind == "edit":
             f = str(payload.get("file", "")).strip()
             if not f:
@@ -844,7 +852,7 @@ class OctaLabMainWindow(QMainWindow):
             self,
             "Open",
             str(self._current_dir),
-            "All Supported (*.m *.omlx *.json *.mat *.csv);;Scripts (*.m);;Live Scripts (*.omlx);;Simulink Models (*.json);;MAT-Files (*.mat)",
+            "All Supported (*.m *.omlx *.json *.slx *.mat *.csv);;Scripts (*.m);;Live Scripts (*.omlx);;Simulink Models (*.json *.slx);;MAT-Files (*.mat)",
         )
         if fname:
             self.open_file(Path(fname))
@@ -852,8 +860,13 @@ class OctaLabMainWindow(QMainWindow):
     def open_file(self, path: Path) -> None:
         path = path.resolve()
         ext = path.suffix.lower()
-        if ext == ".json":
+        if ext in (".json", ".slx"):
             self.open_simulink_model(str(path))
+            return
+        if ext == ".csv":
+            dlg = ImportDataDialog(path, self)
+            dlg.run_code_requested.connect(self.run_command)
+            dlg.exec()
             return
         if ext == ".mat":
             p_oct = str(path).replace("\\", "/").replace("'", "''")
@@ -972,6 +985,7 @@ class OctaLabMainWindow(QMainWindow):
             self._simulink_panel._auto_sync_out = bool(self.settings.get("simulink_auto_sync", True))
             self._simulink_panel.octave_command_requested.connect(lambda c: self.run_command(c, record_history=False, echo=False))
             self._simulink_panel.status_message.connect(self.status_state.setText)
+            self._simulink_panel.set_dark_theme(self._dark)
         if self.center_tabs.indexOf(self._simulink_panel) < 0:
             self.center_tabs.addTab(self._simulink_panel, "Simulink")
         return self._simulink_panel
@@ -1034,16 +1048,56 @@ class OctaLabMainWindow(QMainWindow):
         self.run_command(cmd)
 
     def import_data_dialog(self) -> None:
-        fname, _ = QFileDialog.getOpenFileName(self, "Import Data", str(self._current_dir), "Data Files (*.mat *.csv *.txt);;All Files (*)")
+        fname, _ = QFileDialog.getOpenFileName(
+            self, "Import Data", str(self._current_dir), "Data Files (*.csv *.tsv *.txt *.mat);;All Files (*)"
+        )
         if not fname:
             return
         p = Path(fname)
-        p_oct = str(p.resolve()).replace("\\", "/").replace("'", "''")
         if p.suffix.lower() == ".mat":
+            p_oct = str(p.resolve()).replace("\\", "/").replace("'", "''")
             self.run_command(f"load('{p_oct}');")
-        else:
-            vname = p.stem.replace("-", "_").replace(" ", "_")
-            self.run_command(f"{vname} = readmatrix('{p_oct}');")
+            return
+        dlg = ImportDataDialog(p, self)
+        dlg.run_code_requested.connect(self.run_command)
+        dlg.exec()
+
+    def open_doc_browser(self, topic: str = "") -> None:
+        def _fetch_help(name: str) -> str:
+            res = self.kernel.execute(f"help {name};", silent=True)
+            return (res.output or res.error or "").strip()
+
+        dlg = DocBrowserDialog(initial_topic=topic, help_fetcher=_fetch_help, parent=self)
+        dlg.run_code_requested.connect(self.run_command)
+        dlg.show()
+
+    def run_and_time_active_editor(self) -> None:
+        import json as _json
+        import tempfile as _tf
+
+        ed = self._current_editor()
+        code = ed.toPlainText() if ed is not None else "A = rand(120); B = svd(A);"
+        label = ed.file_path.name if (ed is not None and ed.file_path) else "untitled.m"
+        tmp_path = self.profile.tmp_dir / "__octalab_profile_target.m"
+        tmp_path.write_text(code, encoding="utf-8")
+        out_file = self.profile.tmp_dir / "__octalab_profile_out.json"
+        esc_src = tmp_path.as_posix().replace("'", "''")
+        esc_out = out_file.as_posix().replace("'", "''")
+        cmd = (
+            f"__prof_json = octalab_profile_run('{esc_src}'); "
+            f"__pfid = fopen('{esc_out}', 'w'); fwrite(__pfid, __prof_json); fclose(__pfid); "
+            f"clear __prof_json __pfid;"
+        )
+
+        def _done(_res: ExecutionResult) -> None:
+            try:
+                data = _json.loads(out_file.read_text(encoding="utf-8"))
+            except Exception as exc:
+                data = {"ok": False, "error": str(exc), "elapsed": 0.0, "functions": []}
+            dlg = ProfilerDialog(data, script_label=label, parent=self)
+            dlg.show()
+
+        self.bridge.execute_async(cmd, callback=_done)
 
     def save_workspace_dialog(self) -> None:
         fname, _ = QFileDialog.getSaveFileName(self, "Save Workspace", str(self._current_dir / "workspace.mat"), "MAT-File (*.mat)")
@@ -1161,6 +1215,8 @@ class OctaLabMainWindow(QMainWindow):
             ("Control System Designer", "Apps", self.open_control_designer),
             ("Signal Analyzer", "Apps", self.open_signal_analyzer),
             ("Curve Fitter", "Apps", self.open_curve_fitter),
+            ("MATLAB Profiler (Run and Time)", "Apps", self.run_and_time_active_editor),
+            ("Documentation Browser (doc)", "Resources", lambda: self.open_doc_browser("")),
             ("Application Compiler (mcc)", "Apps", lambda: self.open_octc_compiler(mode="build")),
             ("MATLAB Coder (codegen)", "Apps", lambda: self.open_octc_compiler(mode="emit-c")),
             ("Add-On Explorer", "Environment", self.open_toolbox_manager),
@@ -1241,6 +1297,8 @@ class OctaLabMainWindow(QMainWindow):
             w = self.center_tabs.widget(i)
             if isinstance(w, MatlabCodeEditor):
                 w.apply_theme(dark)
+        if self._simulink_panel is not None:
+            self._simulink_panel.set_dark_theme(dark)
         self.settings["dark_theme"] = dark
         self.profile.save_settings(self.settings)
 

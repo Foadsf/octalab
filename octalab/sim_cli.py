@@ -42,8 +42,9 @@ def resolve_model_path(model_spec: str, cwd: str | None = None) -> Path:
         return raw.resolve()
 
     names = [model_spec]
-    if not model_spec.lower().endswith(".json"):
+    if not model_spec.lower().endswith((".json", ".slx")):
         names.append(f"{model_spec}.json")
+        names.append(f"{model_spec}.slx")
     if model_spec.lower().endswith((".slx", ".mdl")):
         names.append(f"{raw.stem}.json")
 
@@ -308,18 +309,370 @@ def set_param_command(target: str, param_name: str, param_value: str) -> int:
     return 0
 
 
+_LIB_BLOCK_ALIASES = {
+    "step": "Step",
+    "sine wave": "Sine Wave",
+    "sine": "Sine Wave",
+    "constant": "Constant",
+    "pulse generator": "Pulse Generator",
+    "ramp": "Ramp",
+    "clock": "Clock",
+    "chirp signal": "Chirp Signal",
+    "chirp": "Chirp Signal",
+    "uniform random number": "Uniform Random",
+    "uniform random": "Uniform Random",
+    "band-limited white noise": "Band-Limited White Noise",
+    "repeating sequence": "Repeating Sequence",
+    "counter limited": "Counter Limited",
+    "sum": "Sum",
+    "add": "Sum",
+    "product": "Product",
+    "gain": "Gain",
+    "trigonometric function": "Trig",
+    "trig": "Trig",
+    "abs": "Abs",
+    "sign": "Sign",
+    "bias": "Bias",
+    "minmax": "MinMax",
+    "math function": "Math Function",
+    "matlab function": "Octave Function",
+    "octave function": "Octave Function",
+    "fcn": "Octave Function",
+    "saturation": "Saturation",
+    "saturation dynamic": "Saturation Dynamic",
+    "dead zone": "Dead Zone",
+    "rate limiter": "Rate Limiter",
+    "backlash": "Backlash",
+    "relay": "Relay",
+    "quantizer": "Quantizer",
+    "coulomb & viscous friction": "Coulomb & Viscous Friction",
+    "wrap to zero": "Wrap To Zero",
+    "integrator": "Integrator",
+    "derivative": "Derivative",
+    "transfer fcn": "Transfer Fcn",
+    "state-space": "State-Space",
+    "pid controller": "PID Controller",
+    "transport delay": "Transport Delay",
+    "memory": "Memory",
+    "unit delay": "Unit Delay",
+    "integer delay": "Integer Delay",
+    "delay": "Integer Delay",
+    "zero-order hold": "Zero-Order Hold",
+    "discrete-time integrator": "Discrete-Time Integrator",
+    "discrete transfer fcn": "Discrete Transfer Fcn",
+    "discrete zero-pole": "Discrete Zero-Pole",
+    "switch": "Switch",
+    "manual switch": "Manual Switch",
+    "relational operator": "Relational Operator",
+    "logical operator": "Logical Operator",
+    "compare to constant": "Compare To Constant",
+    "compare to zero": "Compare To Zero",
+    "detect change": "Detect Change",
+    "detect increase": "Detect Increase",
+    "detect decrease": "Detect Decrease",
+    "1-d lookup table": "1-D Lookup Table",
+    "mux": "Mux",
+    "demux": "Demux",
+    "goto": "Goto",
+    "from": "From",
+    "in1": "Inport",
+    "inport": "Inport",
+    "out1": "Outport",
+    "outport": "Outport",
+    "subsystem": "Subsystem",
+    "scope": "Scope",
+    "display": "Display",
+    "xy graph": "XY Graph",
+    "to workspace": "To Workspace",
+    "to file": "To CSV",
+    "to csv": "To CSV",
+    "terminator": "Terminator",
+    "assertion": "Assertion",
+}
+
+
+def _resolve_block_type(lib_path: str, specs: dict[str, Any]) -> str:
+    raw = lib_path.strip()
+    if raw in specs:
+        return raw
+    tail = raw.replace("\\", "/").split("/")[-1].strip()
+    if tail in specs:
+        return tail
+    key = tail.lower()
+    if key in _LIB_BLOCK_ALIASES and _LIB_BLOCK_ALIASES[key] in specs:
+        return _LIB_BLOCK_ALIASES[key]
+    for k in specs:
+        if k.lower() == key:
+            return k
+    raise ValueError(f"Unknown Simulink library block '{lib_path}'.")
+
+
+def _parse_port_spec(port_spec: str) -> tuple[str, int]:
+    parts = port_spec.strip().rsplit("/", 1)
+    if len(parts) != 2 or not parts[1].isdigit():
+        raise ValueError(f"Expected 'BlockName/PortNumber', got '{port_spec}'.")
+    return parts[0], max(0, int(parts[1]) - 1)
+
+
+def new_system_command(model_name: str, res_path: Path) -> int:
+    _ensure_octalink_path()
+    import mvp_model
+    import octalink_gui
+
+    raw = Path(model_name)
+    out_path = raw if raw.suffix.lower() == ".json" else Path.cwd() / f"{model_name}.json"
+    doc = {
+        "version": "4.1",
+        "stop_time": "10.0",
+        "dt": "0.01",
+        "solver": "ode45",
+        "backend": "python",
+        "root": {"blocks": [], "wires": []},
+    }
+    saved = mvp_model.save_document(str(out_path), doc, octalink_gui.BLOCK_SPECS)
+    res_path.write_text(json.dumps({"ok": True, "path": str(saved), "name": saved.stem}), encoding="utf-8")
+    return 0
+
+
+def save_system_command(model_spec: str, dest_spec: str | None) -> int:
+    _ensure_octalink_path()
+    import mvp_model
+    import octalink_gui
+
+    src_path = resolve_model_path(model_spec)
+    doc = mvp_model.read_document(str(src_path), octalink_gui.BLOCK_SPECS)
+    if dest_spec:
+        dest = Path(dest_spec)
+        if dest.suffix.lower() != ".json":
+            dest = Path.cwd() / f"{dest_spec}.json"
+    else:
+        dest = src_path if src_path.suffix.lower() == ".json" else src_path.with_suffix(".json")
+    mvp_model.save_document(str(dest), doc, octalink_gui.BLOCK_SPECS)
+    return 0
+
+
+def add_block_command(lib_path: str, dest_block_path: str, params_json: str | None) -> int:
+    _ensure_octalink_path()
+    import mvp_model
+    import octalink_gui
+
+    specs = octalink_gui.BLOCK_SPECS
+    model_part, block_part = _split_target(dest_block_path)
+    if not block_part:
+        raise ValueError(f"Destination must be 'model/block', got '{dest_block_path}'.")
+    model_path = resolve_model_path(model_part)
+    doc = mvp_model.read_document(str(model_path), specs)
+    root = doc.get("root", doc)
+    blocks = root.setdefault("blocks", [])
+
+    btype = _resolve_block_type(lib_path, specs)
+    next_id = max((int(b.get("id", 0)) for b in blocks), default=0) + 1
+    bname = block_part.split("/")[-1]
+    if any(b.get("name") == bname for b in blocks):
+        raise ValueError(f"Block '{bname}' already exists in '{model_part}'.")
+
+    bparams = dict(specs[btype]["params"])
+    if params_json:
+        extra = json.loads(params_json)
+        for k, v in extra.items():
+            matched = next((ek for ek in bparams if ek.lower() == k.lower()), k)
+            bparams[matched] = str(v)
+
+    col = len(blocks) % 6
+    row = len(blocks) // 6
+    blocks.append({
+        "id": next_id,
+        "type": btype,
+        "name": bname,
+        "x": 80 + col * 170,
+        "y": 100 + row * 110,
+        "params": bparams,
+    })
+    mvp_model.save_document(str(model_path), doc, specs)
+    return 0
+
+
+def delete_block_command(target: str) -> int:
+    _ensure_octalink_path()
+    import mvp_model
+    import octalink_gui
+
+    specs = octalink_gui.BLOCK_SPECS
+    model_part, block_part = _split_target(target)
+    if not block_part:
+        raise ValueError(f"Expected 'model/block', got '{target}'.")
+    model_path = resolve_model_path(model_part)
+    doc = mvp_model.read_document(str(model_path), specs)
+    root = doc.get("root", doc)
+    hit = _find_block(root, block_part)
+    if hit is None:
+        raise ValueError(f"Block '{block_part}' not found in '{model_part}'.")
+    bid = hit["id"]
+    root["blocks"] = [b for b in root.get("blocks", []) if b.get("id") != bid]
+    root["wires"] = [
+        w for w in root.get("wires", [])
+        if w.get("from_block") != bid and w.get("to_block") != bid
+    ]
+    mvp_model.save_document(str(model_path), doc, specs)
+    return 0
+
+
+def add_line_command(model_spec: str, src_spec: str, dst_spec: str, label: str = "") -> int:
+    _ensure_octalink_path()
+    import mvp_model
+    import octalink_gui
+
+    specs = octalink_gui.BLOCK_SPECS
+    model_path = resolve_model_path(model_spec)
+    doc = mvp_model.read_document(str(model_path), specs)
+    root = doc.get("root", doc)
+    src_name, src_port = _parse_port_spec(src_spec)
+    dst_name, dst_port = _parse_port_spec(dst_spec)
+    src_blk = _find_block(root, src_name)
+    dst_blk = _find_block(root, dst_name)
+    if src_blk is None:
+        raise ValueError(f"Source block '{src_name}' not found in '{model_spec}'.")
+    if dst_blk is None:
+        raise ValueError(f"Destination block '{dst_name}' not found in '{model_spec}'.")
+    wires = root.setdefault("wires", [])
+    wires[:] = [w for w in wires if not (w.get("to_block") == dst_blk["id"] and w.get("to_port") == dst_port)]
+    wrec: dict[str, Any] = {
+        "from_block": src_blk["id"],
+        "from_port": src_port,
+        "to_block": dst_blk["id"],
+        "to_port": dst_port,
+    }
+    if label:
+        wrec["label"] = label
+    wires.append(wrec)
+    mvp_model.save_document(str(model_path), doc, specs)
+    return 0
+
+
+def delete_line_command(model_spec: str, src_spec: str, dst_spec: str) -> int:
+    _ensure_octalink_path()
+    import mvp_model
+    import octalink_gui
+
+    specs = octalink_gui.BLOCK_SPECS
+    model_path = resolve_model_path(model_spec)
+    doc = mvp_model.read_document(str(model_path), specs)
+    root = doc.get("root", doc)
+    src_name, src_port = _parse_port_spec(src_spec)
+    dst_name, dst_port = _parse_port_spec(dst_spec)
+    src_blk = _find_block(root, src_name)
+    dst_blk = _find_block(root, dst_name)
+    if src_blk and dst_blk:
+        root["wires"] = [
+            w for w in root.get("wires", [])
+            if not (
+                w.get("from_block") == src_blk["id"]
+                and w.get("from_port") == src_port
+                and w.get("to_block") == dst_blk["id"]
+                and w.get("to_port") == dst_port
+            )
+        ]
+    mvp_model.save_document(str(model_path), doc, specs)
+    return 0
+
+
+def find_system_command(model_spec: str, res_path: Path, block_type: str = "") -> int:
+    try:
+        _ensure_octalink_path()
+        import mvp_model
+        import octalink_gui
+
+        model_path = resolve_model_path(model_spec)
+        doc = mvp_model.read_document(str(model_path), octalink_gui.BLOCK_SPECS)
+        stem = model_path.stem
+        indexed = _index_blocks_by_id(doc.get("root", doc))
+        paths = [stem] if not block_type else []
+        for _bid, (bpath, bdict) in indexed.items():
+            if not block_type or bdict.get("type", "").lower() == block_type.lower():
+                paths.append(f"{stem}/{bpath}")
+        res_path.write_text(json.dumps({"ok": True, "paths": paths}), encoding="utf-8")
+        return 0
+    except Exception as exc:
+        res_path.write_text(json.dumps({"ok": False, "error": str(exc)}), encoding="utf-8")
+        return 0
+
+
+def linmod_command(model_spec: str, res_path: Path) -> int:
+    try:
+        _ensure_octalink_path()
+        import linear_analysis
+        import mvp_model
+        import octalink_gui
+
+        model_path = resolve_model_path(model_spec)
+        doc = mvp_model.read_document(str(model_path), octalink_gui.BLOCK_SPECS)
+        data = linear_analysis.analyze_model(doc, octalink_gui.BLOCK_SPECS)
+        A = data["A"].tolist()
+        B = data["B"].tolist()
+        C = data["C"].tolist()
+        D_val = data["D"]
+        D = D_val.tolist() if hasattr(D_val, "tolist") else [[float(D_val)]]
+        res_path.write_text(json.dumps({"ok": True, "A": A, "B": B, "C": C, "D": D}), encoding="utf-8")
+        return 0
+    except Exception as exc:
+        res_path.write_text(json.dumps({"ok": False, "error": str(exc)}), encoding="utf-8")
+        return 0
+
+
+def slbuild_command(model_spec: str, out_base: str, res_path: Path) -> int:
+    try:
+        _ensure_octalink_path()
+        import c_export
+        import mvp_model
+        import octalink_gui
+
+        model_path = resolve_model_path(model_spec)
+        doc = mvp_model.read_document(str(model_path), octalink_gui.BLOCK_SPECS)
+        dt = float(doc.get("dt", 0.01))
+        base = Path(out_base) if out_base else (Path.cwd() / f"{model_path.stem}_ert_rtw" / model_path.stem)
+        base.parent.mkdir(parents=True, exist_ok=True)
+        hdr, src = c_export.export_c_model(doc, octalink_gui.BLOCK_SPECS, dt, base)
+        res_path.write_text(json.dumps({"ok": True, "header": str(hdr), "source": str(src)}), encoding="utf-8")
+        return 0
+    except Exception as exc:
+        res_path.write_text(json.dumps({"ok": False, "error": str(exc)}), encoding="utf-8")
+        return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     args = argv if argv is not None else sys.argv[1:]
     if not args:
-        print("Usage: sim_cli.py <run|get_param|set_param> ...", file=sys.stderr)
+        print("Usage: sim_cli.py <run|get_param|set_param|new_system|save_system|add_block|delete_block|add_line|delete_line|find_system|linmod|slbuild> ...", file=sys.stderr)
         return 2
     cmd = args[0]
-    if cmd == "run" and len(args) == 3:
-        return run_sim_command(Path(args[1]), Path(args[2]))
-    if cmd == "get_param" and len(args) == 4:
-        return get_param_command(args[1], args[2], Path(args[3]))
-    if cmd == "set_param" and len(args) == 4:
-        return set_param_command(args[1], args[2], args[3])
+    try:
+        if cmd == "run" and len(args) == 3:
+            return run_sim_command(Path(args[1]), Path(args[2]))
+        if cmd == "get_param" and len(args) == 4:
+            return get_param_command(args[1], args[2], Path(args[3]))
+        if cmd == "set_param" and len(args) == 4:
+            return set_param_command(args[1], args[2], args[3])
+        if cmd == "new_system" and len(args) == 3:
+            return new_system_command(args[1], Path(args[2]))
+        if cmd == "save_system" and len(args) in (2, 3):
+            return save_system_command(args[1], args[2] if len(args) == 3 else None)
+        if cmd == "add_block" and len(args) in (3, 4):
+            return add_block_command(args[1], args[2], args[3] if len(args) == 4 else None)
+        if cmd == "delete_block" and len(args) == 2:
+            return delete_block_command(args[1])
+        if cmd == "add_line" and len(args) in (4, 5):
+            return add_line_command(args[1], args[2], args[3], args[4] if len(args) == 5 else "")
+        if cmd == "delete_line" and len(args) == 4:
+            return delete_line_command(args[1], args[2], args[3])
+        if cmd == "find_system" and len(args) in (3, 4):
+            return find_system_command(args[1], Path(args[2]), args[3] if len(args) == 4 else "")
+        if cmd == "linmod" and len(args) == 3:
+            return linmod_command(args[1], Path(args[2]))
+        if cmd == "slbuild" and len(args) == 4:
+            return slbuild_command(args[1], args[2], Path(args[3]))
+    except Exception as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
     print(f"Invalid arguments: {args}", file=sys.stderr)
     return 2
 

@@ -224,3 +224,106 @@ def test_octc_mcc_and_codegen_live_native_compilation(live_kernel: OctaveKernel,
     r_tgt = live_kernel.execute("octc('targets');")
     assert r_tgt.ok, r_tgt.error
     assert "linux-x64" in r_tgt.output and "windows-x64" in r_tgt.output
+
+
+def test_simulink_cli_programmatic_api_linmod_and_slbuild(live_kernel: OctaveKernel, tmp_path: Path):
+    mfile = (tmp_path / "prog_loop.json").as_posix()
+    cbase = (tmp_path / "cgen" / "prog_loop").as_posix()
+    code = f"""
+    new_system('{mfile}');
+    add_block('simulink/Sources/Constant', '{mfile}/U', 'value', '2.0');
+    add_block('simulink/Math Operations/Gain', '{mfile}/K', 'gain', '3.0');
+    add_block('simulink/Continuous/Integrator', '{mfile}/Int', 'initial_condition', '0.0');
+    add_block('simulink/Sinks/Scope', '{mfile}/Out');
+    add_line('{mfile}', 'U/1', 'K/1', 'Name', 'u_cmd');
+    add_line('{mfile}', 'K/1', 'Int/1');
+    add_line('{mfile}', 'Int/1', 'Out/1', 'Name', 'pos');
+    set_param('{mfile}', 'StopTime', '2.0', 'FixedStep', '0.05', 'Solver', 'rk4');
+    blks = find_system('{mfile}');
+    gains = find_system('{mfile}', 'BlockType', 'Gain');
+    out = sim('{mfile}');
+    [A, B, C, D] = linmod('{mfile}');
+    info = slbuild('{mfile}', '{cbase}');
+    fprintf('NBLK=%d NGAIN=%d YEND=%.4f A=%.2f B=%.2f C=%.2f HDR=%d\\n', ...
+            numel(blks), numel(gains), out.yout(end), A(1,1), B(1,1), C(1,1), exist(info.header, 'file'));
+    close_system('{mfile}');
+    """
+    r = live_kernel.execute(code)
+    assert r.ok, r.error
+    assert "NBLK=5 NGAIN=1 YEND=12.0000" in r.output
+    assert "HDR=2" in r.output
+
+
+def test_compat_shims_r2025a_tables_strings_stats_and_profiler(live_kernel: OctaveKernel, tmp_path: Path):
+    csv_path = (tmp_path / "tbl.csv").as_posix()
+    prof_src = tmp_path / "prof_demo.m"
+    prof_src.write_text("x = sin(linspace(0, 10, 500)); y = movmean(x, 5);\n", encoding="utf-8")
+    prof_oct = prof_src.as_posix()
+    code = f"""
+    mm = movmean([1 2 3 4 5], 3);
+    fm = fillmissing([1 NaN 3], 'linear');
+    rm = rmoutliers([1 2 1 2 1 100 2]);
+    vn = vecnorm([3; 4]);
+    A3 = cat(3, [1 2; 3 4], [2 0; 0 2]);
+    B3 = cat(3, [1 0; 0 1], [1 1; 0 1]);
+    C3 = pagemtimes(A3, B3);
+    T = array2table([1 10; 2 20; 3 30], 'VariableNames', {{'idx', 'val'}});
+    writetable(T, '{csv_path}');
+    T2 = readtable('{csv_path}');
+    s_len = strlength('OctaLab');
+    s_aft = extractAfter('simulink/Sources/Step', 'Sources/');
+    s_er  = erase('hello_world', '_world');
+    pjson = octalab_profile_run('{prof_oct}');
+    fprintf('MM=%.2f FM=%.2f RM=%d VN=%.1f C3=%d H=%d W=%d T2=%d SL=%d SA=%s SE=%s P=%d\\n', ...
+            mm(3), fm(2), numel(rm), vn, C3(1,2,2), height(T2), width(T2), T2.val(3), ...
+            s_len, s_aft, s_er, ~isempty(strfind(pjson, 'movmean')));
+    """
+    r = live_kernel.execute(code)
+    assert r.ok, r.error
+    assert "MM=3.00 FM=2.00 RM=6 VN=5.0 C3=2 H=3 W=2 T2=30 SL=7 SA=Step SE=hello P=1" in r.output
+
+
+def test_gui_pro_apps_doc_import_profiler_and_dark_simulink(tmp_path: Path):
+    import os
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PyQt6.QtWidgets import QApplication
+    from octalab.ui.apps import DocBrowserDialog, ImportDataDialog, ProfilerDialog
+    from octalab.ui.panels import FigureViewerWidget
+    from octalab.ui.simulink_panel import SimulinkPanel
+
+    app = QApplication.instance() or QApplication(["pytest-octalab"])
+
+    prof = ProfilerDialog(
+        {"ok": True, "elapsed": 0.125, "functions": [{"name": "fft", "calls": 3, "total_time": 0.09, "self_time": 0.08}]},
+        script_label="demo.m",
+    )
+    assert prof.table.rowCount() == 1
+    prof.close()
+
+    doc_dlg = DocBrowserDialog(initial_topic="sim")
+    assert "sim(" in doc_dlg.doc_view.toPlainText()
+    doc_dlg.close()
+
+    csv_file = tmp_path / "sensor.csv"
+    csv_file.write_text("time,temp\n0.0,21.5\n0.5,22.1\n", encoding="utf-8")
+    imp = ImportDataDialog(csv_file)
+    assert imp.preview.rowCount() == 3 and imp.preview.columnCount() == 2
+    assert "readmatrix" in imp.build_import_code()
+    imp.type_combo.setCurrentIndex(1)
+    assert "readtable" in imp.build_import_code()
+    imp.close()
+
+    fv = FigureViewerWidget(1, "Test", "", fig_meta={"title": "Test", "traces": [{"label": "y", "x": [0.0, 1.0], "y": [2.0, 4.0]}]})
+    fv.cursor_btn.setChecked(True)
+    fv.cursor_slider.setValue(100)
+    assert "X: 1" in fv.cursor_readout.text() and "Y: 4" in fv.cursor_readout.text()
+    fv.close()
+
+    sp = SimulinkPanel()
+    sp.set_dark_theme(True)
+    assert sp.octalink_win is not None
+    assert sp.octalink_win.root_scene.dark_mode is True
+    sp.set_dark_theme(False)
+    assert sp.octalink_win.root_scene.dark_mode is False
+    sp.close()
+    app.processEvents()

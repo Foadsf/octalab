@@ -66,6 +66,25 @@ function out_json = octalab_capture_figures (seq_id)
       e.title = title_str;
       e.axes_count = numel (ax);
       e.png_path = png_path;
+      try
+        e.xlim = double (get (ax(1), 'xlim'));
+        e.ylim = double (get (ax(1), 'ylim'));
+        lh = findall (ax(1), 'type', 'line');
+        traces = {};
+        for li = 1:min (numel (lh), 8)
+          xd = double (get (lh(li), 'xdata'));
+          yd = double (get (lh(li), 'ydata'));
+          if (~isempty (xd) && numel (xd) == numel (yd))
+            stride = max (1, ceil (numel (xd) / 400));
+            tr = struct ('label', char (get (lh(li), 'displayname')), ...
+                         'x', xd(1:stride:end), 'y', yd(1:stride:end));
+            traces{end + 1} = tr;
+          endif
+        endfor
+        e.traces = traces;
+      catch
+        e.traces = {};
+      end_try_catch
       entries{idx} = e;
     catch
       % Best-effort per figure

@@ -866,14 +866,23 @@ class CommandHistoryPanel(QWidget):
 
 
 class FigureViewerWidget(QWidget):
-    """Docked MATLAB-style Figure tab with auto-fit viewport scaling and export."""
+    """Docked MATLAB-style Figure tab with interactive tools, Data Cursor, and export."""
 
     export_requested = pyqtSignal(int, str)
+    command_requested = pyqtSignal(str)
 
-    def __init__(self, handle: int, title: str, png_path: str, parent=None) -> None:
+    def __init__(
+        self,
+        handle: int,
+        title: str,
+        png_path: str,
+        fig_meta: dict[str, Any] | None = None,
+        parent=None,
+    ) -> None:
         super().__init__(parent)
         self.handle = handle
         self._png_path = png_path
+        self._meta: dict[str, Any] = fig_meta or {}
         self._zoom = 1.0
         self._fit_mode = True
         self._orig_pix = QPixmap(png_path) if png_path else QPixmap()
@@ -886,7 +895,19 @@ class FigureViewerWidget(QWidget):
         self.title_lbl = QLabel(f"<b>Figure {handle}</b>" + (f" — {title}" if title else ""))
         tb.addWidget(self.title_lbl)
         tb.addStretch()
+
+        self.cursor_btn = QToolButton()
+        self.cursor_btn.setText("Data Tips")
+        self.cursor_btn.setCheckable(True)
+        self.cursor_btn.setToolTip("Inspect exact (X, Y) coordinates along plotted curves")
+        self.cursor_btn.toggled.connect(self._toggle_data_cursor)
+        tb.addWidget(self.cursor_btn)
+
         for text, fn in (
+            ("Grid", lambda: self.command_requested.emit(f"figure({self.handle}); grid;")),
+            ("Legend", lambda: self.command_requested.emit(f"figure({self.handle}); legend('toggle');")),
+            ("Labels...", self._edit_labels),
+            ("Copy", self._copy_clipboard),
             ("Fit", self._set_fit),
             ("Zoom +", lambda: self._set_zoom(self._zoom * 1.25)),
             ("Zoom −", lambda: self._set_zoom(self._zoom / 1.25)),
@@ -898,6 +919,24 @@ class FigureViewerWidget(QWidget):
             tb.addWidget(btn)
         lay.addLayout(tb)
 
+        self.cursor_bar = QFrame()
+        self.cursor_bar.setVisible(False)
+        cbar_lay = QHBoxLayout(self.cursor_bar)
+        cbar_lay.setContentsMargins(6, 2, 6, 2)
+        cbar_lay.addWidget(QLabel("<b>Data Tip:</b>"))
+        from PyQt6.QtWidgets import QSlider
+        self.cursor_slider = QSlider(Qt.Orientation.Horizontal)
+        self.cursor_slider.setRange(0, 100)
+        self.cursor_slider.valueChanged.connect(self._update_cursor_readout)
+        cbar_lay.addWidget(self.cursor_slider, 1)
+        self.cursor_readout = QLabel("X: —   Y: —")
+        self.cursor_readout.setStyleSheet(
+            "background: #FFFDE7; color: #102A43; border: 1px solid #C6A700; "
+            "border-radius: 3px; padding: 2px 8px; font-family: Consolas, monospace;"
+        )
+        cbar_lay.addWidget(self.cursor_readout)
+        lay.addWidget(self.cursor_bar)
+
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
         self.scroll.setFrameShape(QFrame.Shape.NoFrame)
@@ -907,12 +946,61 @@ class FigureViewerWidget(QWidget):
         lay.addWidget(self.scroll, 1)
 
         self._render_pixmap()
+        self._update_cursor_readout(0)
 
-    def update_figure(self, title: str, png_path: str) -> None:
+    def update_figure(self, title: str, png_path: str, fig_meta: dict[str, Any] | None = None) -> None:
         self._png_path = png_path
+        if fig_meta is not None:
+            self._meta = fig_meta
         self._orig_pix = QPixmap(png_path) if png_path else QPixmap()
         self.title_lbl.setText(f"<b>Figure {self.handle}</b>" + (f" — {title}" if title else ""))
         self._render_pixmap()
+        self._update_cursor_readout(self.cursor_slider.value())
+
+    def _toggle_data_cursor(self, checked: bool) -> None:
+        self.cursor_bar.setVisible(checked)
+        if checked:
+            self._update_cursor_readout(self.cursor_slider.value())
+
+    def _update_cursor_readout(self, pos: int) -> None:
+        traces = self._meta.get("traces") or []
+        if not traces:
+            self.cursor_readout.setText("No 2-D line trace data on this figure")
+            return
+        tr = traces[0]
+        xs = tr.get("x") or []
+        ys = tr.get("y") or []
+        if not xs or not ys:
+            self.cursor_readout.setText("X: —   Y: —")
+            return
+        idx = min(len(xs) - 1, max(0, int(round((pos / 100.0) * (len(xs) - 1)))))
+        lbl = tr.get("label") or "Series 1"
+        self.cursor_readout.setText(f"{lbl}   |   X: {float(xs[idx]):.5g}   Y: {float(ys[idx]):.5g}   (pt {idx + 1}/{len(xs)})")
+
+    def _edit_labels(self) -> None:
+        from PyQt6.QtWidgets import QInputDialog
+        text, ok = QInputDialog.getText(
+            self,
+            f"Figure {self.handle} Title",
+            "Title (or 'Title | XLabel | YLabel'):",
+            text=str(self._meta.get("title", "")),
+        )
+        if not ok:
+            return
+        parts = [p.strip().replace("'", "''") for p in text.split("|")]
+        cmds = [f"figure({self.handle});"]
+        if parts and parts[0]:
+            cmds.append(f"title('{parts[0]}');")
+        if len(parts) >= 2 and parts[1]:
+            cmds.append(f"xlabel('{parts[1]}');")
+        if len(parts) >= 3 and parts[2]:
+            cmds.append(f"ylabel('{parts[2]}');")
+        self.command_requested.emit(" ".join(cmds))
+
+    def _copy_clipboard(self) -> None:
+        from PyQt6.QtWidgets import QApplication as _QApp
+        if not self._orig_pix.isNull():
+            _QApp.clipboard().setPixmap(self._orig_pix)
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
@@ -951,7 +1039,7 @@ class FigureViewerWidget(QWidget):
             self,
             f"Export Figure {self.handle}",
             f"figure_{self.handle}.png",
-            "PNG Image (*.png);;SVG Vector (*.svg);;PDF Document (*.pdf)",
+            "PNG Image (*.png);;SVG Vector (*.svg);;PDF Document (*.pdf);;EPS Vector (*.eps)",
         )
         if fname:
             self.export_requested.emit(self.handle, fname)

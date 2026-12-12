@@ -13,6 +13,7 @@ from typing import Any, Callable
 
 from PyQt6.QtCore import Qt, QThread, pyqtSignal
 from PyQt6.QtWidgets import (
+    QAbstractItemView,
     QCheckBox,
     QComboBox,
     QDialog,
@@ -25,11 +26,14 @@ from PyQt6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QPlainTextEdit,
+    QProgressBar,
     QPushButton,
     QSpinBox,
+    QSplitter,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
+    QWidget,
 )
 
 from octalab.octc_bridge import (
@@ -774,4 +778,354 @@ class PreferencesDialog(QDialog):
             "editor_font_size": int(self.font_spin.value()),
             "simulink_auto_sync": bool(self.chk_autosync.isChecked()),
         })
+        self.accept()
+
+
+class ProfilerDialog(QDialog):
+    """MATLAB Profiler ('Run and Time') showing Calls, Total Time, Self Time & hotspot bars."""
+
+    def __init__(self, profile_data: dict[str, Any], script_label: str = "", parent=None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle(f"Profiler — {script_label or 'Summary'}")
+        self.resize(860, 520)
+
+        lay = QVBoxLayout(self)
+        elapsed = float(profile_data.get("elapsed", 0.0))
+        funcs = list(profile_data.get("functions") or [])
+        funcs.sort(key=lambda r: float(r.get("total_time", 0.0)), reverse=True)
+
+        hdr = QLabel(
+            f"<b>Profile Summary</b> &nbsp;|&nbsp; Script: <code>{script_label or 'Selection'}</code> "
+            f"&nbsp;|&nbsp; Total Wall Time: <b>{elapsed:.4f} s</b> &nbsp;|&nbsp; "
+            f"Functions Profiled: <b>{len(funcs)}</b>"
+        )
+        hdr.setStyleSheet("padding: 6px; border-bottom: 1px solid #CFD5DC;")
+        lay.addWidget(hdr)
+
+        if not profile_data.get("ok", True) and profile_data.get("error"):
+            err = QLabel(f"Runtime Error during profiling: {profile_data['error']}")
+            err.setStyleSheet("color: #C62828; font-weight: 600;")
+            lay.addWidget(err)
+
+        self.table = QTableWidget(len(funcs), 5)
+        self.table.setHorizontalHeaderLabels(
+            ["Function Name", "Calls", "Total Time (s)", "Self Time (s)", "Total Time Plot"]
+        )
+        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        self.table.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.table.setAlternatingRowColors(True)
+
+        max_t = max((float(r.get("total_time", 0.0)) for r in funcs), default=1e-9) or 1e-9
+        for row_i, rec in enumerate(funcs):
+            tot = float(rec.get("total_time", 0.0))
+            slf = float(rec.get("self_time", 0.0))
+            calls = int(rec.get("calls", 0))
+            self.table.setItem(row_i, 0, QTableWidgetItem(str(rec.get("name", ""))))
+            self.table.setItem(row_i, 1, QTableWidgetItem(str(calls)))
+            self.table.setItem(row_i, 2, QTableWidgetItem(f"{tot:.4f}"))
+            self.table.setItem(row_i, 3, QTableWidgetItem(f"{slf:.4f}"))
+
+            bar = QProgressBar()
+            bar.setRange(0, 1000)
+            bar.setValue(int(round(1000.0 * tot / max_t)))
+            bar.setFormat(f"{100.0 * tot / max_t:.1f}%  (self {100.0 * slf / max_t:.1f}%)")
+            bar.setStyleSheet(
+                "QProgressBar { border: 1px solid #CBD5E1; border-radius: 2px; text-align: center; font-size: 10px; }"
+                "QProgressBar::chunk { background: #0076A8; }"
+            )
+            self.table.setCellWidget(row_i, 4, bar)
+        lay.addWidget(self.table, 1)
+
+        btns = QHBoxLayout()
+        btns.addStretch()
+        b_close = QPushButton("Close")
+        b_close.clicked.connect(self.accept)
+        btns.addWidget(b_close)
+        lay.addLayout(btns)
+
+
+_DOC_ENTRIES: list[dict[str, str]] = [
+    {
+        "category": "Simulink & Modeling",
+        "name": "sim",
+        "syntax": "out = sim(modelName, 'StopTime', '10', 'Solver', 'ode45')",
+        "summary": "Simulate an OctaLink/Simulink block diagram (.json or .slx) and return SimulationOutput struct `out` with `out.tout`, `out.yout`, and logged signal fields.",
+        "example": "out = sim('mwe_dc_motor', 'StopTime', '3', 'Solver', 'ode45');\nfigure('Name', 'DC Motor'); plot(out.tout, out.yout); grid on;",
+    },
+    {
+        "category": "Simulink & Modeling",
+        "name": "new_system / add_block / add_line",
+        "syntax": "new_system('m'); add_block('simulink/Sources/Step', 'm/S1'); add_line('m', 'S1/1', 'Out/1')",
+        "summary": "Programmatically build, wire, inspect (`find_system`), save (`save_system`), and close (`close_system`) Simulink models directly from MATLAB/Octave scripts.",
+        "example": "new_system('demo_api');\nadd_block('simulink/Sources/Step', 'demo_api/U', 'step_time', '0');\nadd_block('simulink/Math Operations/Gain', 'demo_api/K', 'gain', '2.5');\nadd_block('simulink/Sinks/Scope', 'demo_api/Y');\nadd_line('demo_api', 'U/1', 'K/1'); add_line('demo_api', 'K/1', 'Y/1');\nout = sim('demo_api', 'StopTime', '1'); disp(out.yout(end));",
+    },
+    {
+        "category": "Simulink & Modeling",
+        "name": "linmod",
+        "syntax": "[A, B, C, D] = linmod(modelName)",
+        "summary": "Extract linearized continuous-time state-space matrices (A, B, C, D) from an OctaLink/Simulink diagram using Padé delay approximations.",
+        "example": "[A, B, C, D] = linmod('mwe_dc_motor');\ndisp('Poles:'); disp(eig(A));",
+    },
+    {
+        "category": "Simulink & Modeling",
+        "name": "slbuild",
+        "syntax": "info = slbuild(modelName)",
+        "summary": "Embedded Coder C99 code generation: exports standalone portable ANSI C99 `.h` and `.c` runtime files from an OctaLink/Simulink model.",
+        "example": "slbuild('mwe_dc_motor');",
+    },
+    {
+        "category": "Compiler & Coder",
+        "name": "mcc / codegen",
+        "syntax": "mcc -m myscript.m -o myapp  |  codegen myfun.m -o myfun.c",
+        "summary": "Compile MATLAB/Octave `.m` files into native standalone executables (`mcc`) or portable C source (`codegen`) via Foadsf/octc.",
+        "example": "octc --version",
+    },
+    {
+        "category": "Data & Tables",
+        "name": "array2table / readtable / writetable",
+        "syntax": "T = array2table(A, 'VariableNames', {'Time','Temp'})",
+        "summary": "Create, read, write, and query MATLAB-compatible column-named tables (`height`, `width`, `table2array`).",
+        "example": "T = array2table([(0:4)', (0:4)'.^2], 'VariableNames', {'t', 'y'});\ndisp(T.Properties.VariableNames); disp(height(T));",
+    },
+    {
+        "category": "Data & Tables",
+        "name": "movmean / smoothdata / fillmissing / rmoutliers",
+        "syntax": "y = smoothdata(fillmissing(x, 'linear'), 'movmean', 5)",
+        "summary": "Modern MATLAB rolling statistics (`movmean`, `movstd`, `movmedian`, `movsum`) and data cleaning (`ismissing`, `rmmissing`, `fillmissing`, `isoutlier`, `rmoutliers`).",
+        "example": "x = [1, 2, NaN, 4, 50, 6, 7];\ny = smoothdata(rmoutliers(fillmissing(x, 'linear')), 'movmean', 3); disp(y);",
+    },
+    {
+        "category": "Graphics",
+        "name": "tiledlayout / nexttile / xline / yline",
+        "syntax": "tiledlayout(2, 1); nexttile; plot(t, y); yline(0, '--');",
+        "summary": "Modern MATLAB R2019b+ multi-panel figure layout, reference lines, `sgtitle`, `clim`, `heatmap`, and `exportgraphics`.",
+        "example": "t = linspace(0, 2*pi, 200); figure('Name', 'Tiled Demo');\ntiledlayout(2, 1); nexttile; plot(t, sin(t)); yline(0, '--'); title('sin(t)');\nnexttile; plot(t, cos(t)); xline(pi, ':'); title('cos(t)');",
+    },
+    {
+        "category": "Mathematics",
+        "name": "vecnorm / pagemtimes / clip / rescale",
+        "syntax": "n = vecnorm(A, 2, 1); y = rescale(clip(x, -1, 1), 0, 10);",
+        "summary": "Vector-wise p-norms, 3-D page matrix multiplication, range clipping, and min-max scaling.",
+        "example": "A = [3 0; 4 5]; disp(vecnorm(A)); disp(clip([-5 0 9], -1, 5));",
+    },
+]
+
+
+class DocBrowserDialog(QDialog):
+    """Interactive MATLAB Help & Documentation Browser (`doc <topic>`)."""
+
+    run_code_requested = pyqtSignal(str)
+
+    def __init__(
+        self,
+        initial_topic: str = "",
+        help_fetcher: Callable[[str], str] | None = None,
+        parent=None,
+    ) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Documentation — OctaLab (MATLAB + Simulink Reference)")
+        self.resize(920, 580)
+        self._help_fetcher = help_fetcher
+        self._current_example = ""
+
+        lay = QVBoxLayout(self)
+        top = QHBoxLayout()
+        self.search_edit = QLineEdit(initial_topic)
+        self.search_edit.setPlaceholderText("Search functions, Simulink commands, or type any Octave/MATLAB name and press Enter...")
+        self.search_edit.textChanged.connect(self._filter_tree)
+        self.search_edit.returnPressed.connect(self._lookup_typed_topic)
+        btn_lookup = QPushButton("Lookup Live Help")
+        btn_lookup.setObjectName("PrimaryBtn")
+        btn_lookup.clicked.connect(self._lookup_typed_topic)
+        top.addWidget(self.search_edit, 1)
+        top.addWidget(btn_lookup)
+        lay.addLayout(top)
+
+        split = QSplitter(Qt.Orientation.Horizontal)
+        self.list_widget = QListWidget()
+        self.list_widget.currentItemChanged.connect(self._on_selected)
+        split.addWidget(self.list_widget)
+
+        right = QWidget()
+        rlay = QVBoxLayout(right)
+        rlay.setContentsMargins(6, 0, 0, 0)
+        self.doc_view = QPlainTextEdit()
+        self.doc_view.setReadOnly(True)
+        self.doc_view.setStyleSheet("font-family: Consolas, monospace; font-size: 10pt;")
+        rlay.addWidget(self.doc_view, 1)
+
+        rbtns = QHBoxLayout()
+        self.run_ex_btn = QPushButton("▶  Run Example in Command Window")
+        self.run_ex_btn.setObjectName("PrimaryBtn")
+        self.run_ex_btn.clicked.connect(self._run_example)
+        rbtns.addWidget(self.run_ex_btn)
+        rbtns.addStretch()
+        b_close = QPushButton("Close")
+        b_close.clicked.connect(self.accept)
+        rbtns.addWidget(b_close)
+        rlay.addLayout(rbtns)
+
+        split.addWidget(right)
+        split.setSizes([270, 630])
+        lay.addWidget(split, 1)
+
+        self._filter_tree("")
+        if initial_topic:
+            self._lookup_typed_topic()
+        elif self.list_widget.count() > 0:
+            self.list_widget.setCurrentRow(0)
+
+    def _filter_tree(self, text: str) -> None:
+        q = text.strip().lower()
+        self.list_widget.clear()
+        for entry in _DOC_ENTRIES:
+            hay = f"{entry['category']} {entry['name']} {entry['summary']}".lower()
+            if not q or q in hay:
+                it = QListWidgetItem(f"[{entry['category']}]  {entry['name']}")
+                it.setData(Qt.ItemDataRole.UserRole, entry)
+                self.list_widget.addItem(it)
+
+    def _on_selected(self, item: QListWidgetItem | None) -> None:
+        if item is None:
+            return
+        entry = item.data(Qt.ItemDataRole.UserRole)
+        if not isinstance(entry, dict):
+            return
+        self._current_example = entry.get("example", "")
+        self.run_ex_btn.setEnabled(bool(self._current_example))
+        self.doc_view.setPlainText(
+            f"{entry['name']}\n{'=' * len(entry['name'])}\n"
+            f"Category: {entry['category']}\n\n"
+            f"Syntax:\n  {entry['syntax']}\n\n"
+            f"Description:\n  {entry['summary']}\n\n"
+            f"Example:\n{entry['example']}\n"
+        )
+
+    def _lookup_typed_topic(self) -> None:
+        topic = self.search_edit.text().strip()
+        if not topic:
+            return
+        for entry in _DOC_ENTRIES:
+            if topic.lower() in entry["name"].lower().split(" / "):
+                self._current_example = entry.get("example", "")
+                self.run_ex_btn.setEnabled(bool(self._current_example))
+                self.doc_view.setPlainText(
+                    f"{entry['name']}\n{'=' * len(entry['name'])}\n"
+                    f"Syntax:\n  {entry['syntax']}\n\n"
+                    f"Description:\n  {entry['summary']}\n\n"
+                    f"Example:\n{entry['example']}\n"
+                )
+                return
+        self._current_example = f"help {topic}"
+        self.run_ex_btn.setEnabled(True)
+        if self._help_fetcher:
+            txt = self._help_fetcher(topic)
+            self.doc_view.setPlainText(txt or f"No documentation found for '{topic}'.")
+        else:
+            self.doc_view.setPlainText(f"Run `help {topic}` in the Command Window for full GNU Octave help.")
+
+    def _run_example(self) -> None:
+        if self._current_example:
+            self.run_code_requested.emit(self._current_example)
+
+
+class ImportDataDialog(QDialog):
+    """MATLAB-style Import Data Wizard with live table preview and code generation."""
+
+    run_code_requested = pyqtSignal(str)
+
+    def __init__(self, file_path: Path, parent=None) -> None:
+        super().__init__(parent)
+        self.file_path = Path(file_path)
+        self.setWindowTitle(f"Import Data — {self.file_path.name}")
+        self.resize(820, 520)
+
+        lay = QVBoxLayout(self)
+        top = QFormLayout()
+        self.var_edit = QLineEdit(self._safe_var_name(self.file_path.stem))
+        self.type_combo = QComboBox()
+        self.type_combo.addItem("Numeric Matrix (readmatrix)", "matrix")
+        self.type_combo.addItem("Table with Column Names (readtable)", "table")
+        self.delim_combo = QComboBox()
+        self.delim_combo.addItem("Comma (,)", ",")
+        self.delim_combo.addItem("Tab (\\t)", "\t")
+        self.delim_combo.addItem("Semicolon (;)", ";")
+        self.delim_combo.currentIndexChanged.connect(self._load_preview)
+        top.addRow("Workspace Variable:", self.var_edit)
+        top.addRow("Output Type:", self.type_combo)
+        top.addRow("Delimiter:", self.delim_combo)
+        lay.addLayout(top)
+
+        self.preview = QTableWidget(0, 0)
+        self.preview.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.preview.setAlternatingRowColors(True)
+        lay.addWidget(self.preview, 1)
+
+        btns = QHBoxLayout()
+        b_import = QPushButton("Import Selection")
+        b_import.setObjectName("PrimaryBtn")
+        b_import.clicked.connect(self._import_now)
+        b_cancel = QPushButton("Cancel")
+        b_cancel.clicked.connect(self.reject)
+        btns.addStretch()
+        btns.addWidget(b_import)
+        btns.addWidget(b_cancel)
+        lay.addLayout(btns)
+
+        self._detect_delimiter()
+        self._load_preview()
+
+    @staticmethod
+    def _safe_var_name(stem: str) -> str:
+        import re as _re
+        clean = _re.sub(r"[^A-Za-z0-9_]", "_", stem).strip("_")
+        return f"data_{clean}" if (not clean or clean[0].isdigit()) else clean
+
+    def _detect_delimiter(self) -> None:
+        try:
+            head = self.file_path.read_text(encoding="utf-8", errors="replace").splitlines()[:3]
+            sample = "\n".join(head)
+            if "\t" in sample and "," not in sample:
+                self.delim_combo.setCurrentIndex(1)
+            elif ";" in sample and "," not in sample:
+                self.delim_combo.setCurrentIndex(2)
+        except OSError:
+            pass
+
+    def _load_preview(self) -> None:
+        import csv as _csv
+        delim = self.delim_combo.currentData() or ","
+        rows: list[list[str]] = []
+        try:
+            with open(self.file_path, "r", encoding="utf-8", errors="replace") as f:
+                reader = _csv.reader(f, delimiter=delim)
+                for i, row in enumerate(reader):
+                    if i >= 20:
+                        break
+                    rows.append(row)
+        except OSError:
+            rows = []
+        if not rows:
+            self.preview.setRowCount(0)
+            self.preview.setColumnCount(0)
+            return
+        ncols = max(len(r) for r in rows)
+        self.preview.setColumnCount(ncols)
+        self.preview.setRowCount(len(rows))
+        for r_i, row in enumerate(rows):
+            for c_i, val in enumerate(row):
+                self.preview.setItem(r_i, c_i, QTableWidgetItem(val.strip()))
+
+    def build_import_code(self) -> str:
+        vname = self._safe_var_name(self.var_edit.text().strip() or "imported_data")
+        esc = self.file_path.as_posix().replace("'", "''")
+        if self.file_path.suffix.lower() == ".mat":
+            return f"load('{esc}');"
+        if self.type_combo.currentData() == "table":
+            return f"{vname} = readtable('{esc}'); disp({vname}.Properties.VariableNames);"
+        return f"{vname} = readmatrix('{esc}');"
+
+    def _import_now(self) -> None:
+        self.run_code_requested.emit(self.build_import_code())
         self.accept()
