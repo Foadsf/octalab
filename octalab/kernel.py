@@ -98,6 +98,7 @@ class OctaveKernel:
         env["OCTALINK_OCTAVE"] = str(self.install.cli_exe)
         env["OCTALAB_PYTHON"] = sys.executable
         env["OCTALAB_SIM_CLI"] = str((PACKAGE_ROOT / "sim_cli.py").resolve())
+        env["OCTALAB_OCTC_CLI"] = str((PACKAGE_ROOT / "octc_cli.py").resolve())
         env["PYTHONIOENCODING"] = "utf-8"
         # Ensure Octave's bundled mingw64/bin is discoverable for subprocesses if needed
         oct_bin = str(self.install.cli_exe.parent)
@@ -239,7 +240,7 @@ class OctaveKernel:
         capture_workspace: bool = True,
         capture_figures: bool = True,
         silent: bool = False,
-        timeout: float = 120.0,
+        timeout: float = 300.0,
     ) -> ExecutionResult:
         """Execute arbitrary MATLAB/Octave code in the persistent base workspace."""
         t0 = time.monotonic()

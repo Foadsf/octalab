@@ -220,3 +220,15 @@ def find_octalink_dir() -> Path | None:
         if (cand / "octalink_gui.py").is_file() and (cand / "mvp_editor.py").is_file():
             return cand.resolve()
     return None
+
+
+def find_octc_dir() -> Path | None:
+    """Locate the unmodified vendor/octc submodule (or sibling checkout)."""
+    for cand in (
+        REPO_ROOT / "vendor" / "octc",
+        PACKAGE_ROOT / "vendor" / "octc",
+        REPO_ROOT.parent / "octc",
+    ):
+        if (cand / "CMakeLists.txt").is_file() and (cand / "src" / "main.cpp").is_file():
+            return cand.resolve()
+    return None

@@ -1,8 +1,8 @@
 # OctaLab
 
-**A MATLAB + Simulink-style desktop IDE and compatibility layer built on top of unmodified GNU Octave and [OctaLink](https://github.com/Foadsf/octalink).**
+**A MATLAB + Simulink + Compiler/Coder-style desktop IDE and compatibility layer built on top of unmodified GNU Octave, [OctaLink](https://github.com/Foadsf/octalink), and [octc](https://github.com/Foadsf/octc).**
 
-Applying the zero-fork, isolated-profile philosophy of [FreeCAD NX-Style](https://github.com/Foadsf/freecad-nxstyle) to scientific computing and model-based design: there is **no fork of GNU Octave**, **no fork of OctaLink** (integrated cleanly as `vendor/octalink`), and **your vanilla `~/.octaverc` and Octave GUI settings are never touched**.
+Applying the zero-fork, isolated-profile philosophy of [FreeCAD NX-Style](https://github.com/Foadsf/freecad-nxstyle) to scientific computing, model-based design, and native deployment: there is **no fork of GNU Octave**, **no fork of OctaLink** (`vendor/octalink`), **no fork of octc** (`vendor/octc`), and **your vanilla `~/.octaverc` and Octave GUI settings are never touched**.
 
 ---
 
@@ -12,7 +12,7 @@ Applying the zero-fork, isolated-profile philosophy of [FreeCAD NX-Style](https:
 |---|---|
 | Discovers unmodified FreeCAD via `launch_nx.py` (`--list`, `--freecad`, `--reset-profile`, `--smoke-test`) | Discovers unmodified GNU Octave via `launch_octalab.py` (`--list`, `--octave`, `--reset-profile`, `--smoke-test`, `--eval`) |
 | Isolated private profile (`%LOCALAPPDATA%\FreeCAD-NXStyle\profile-<ver>`), refuses overlap with vanilla config | Isolated private profile (`%LOCALAPPDATA%\OctaLab\profile-<ver>`), launches Octave with `--no-init-file` + private `octalab_init.m`, refuses overlap with `~/.config/octave` or `~/.octaverc` |
-| Vendors companion FLOSS add-ons as git submodules (`vendor/freecad-strata`, `vendor/Katydid`) | Vendors unmodified [OctaLink](https://github.com/Foadsf/octalink) as `vendor/octalink` and embeds `OctaLinkMainWindow` directly into the PyQt6 desktop |
+| Vendors companion FLOSS add-ons as git submodules (`vendor/freecad-strata`, `vendor/Katydid`) | Vendors unmodified [OctaLink](https://github.com/Foadsf/octalink) (`vendor/octalink`) and [octc](https://github.com/Foadsf/octc) (`vendor/octc`), plus `--install-octc` for verified SHA-256 monolithic release binaries into the isolated tools dir |
 | Rebuilds UI chrome into NX Ribbon, Quick Access Bar, Command Finder, Resource Bar & Navigators | Native PyQt6 MATLAB R2024b (Light) & R2025a (Dark) Toolstrip (`HOME`, `PLOTS`, `APPS`, `EDITOR`, `SIMULINK`), Quick Access Bar, Command Finder (`Ctrl+Shift+P`), Current Folder, Editor, Live Editor, Variable Editor, Command Window, Workspace & Command History |
 | Maps NX command names & workflows to real FreeCAD commands & workbenches | Maps MATLAB Toolboxes ↔ GNU Octave Forge packages (`control`, `signal`, `statistics`, `optim`, `symbolic`, `image`, `splines`, `tablicious`, ...), adds non-shadowing MATLAB compat shims (`tiledlayout`, `nexttile`, `xline`, `yline`, `sgtitle`, `exportgraphics`, `clip`, `rescale`, `normalize`, `bounds`, `contains`/`startsWith`/`endsWith`, `readmatrix`/`writematrix`), and bridges MATLAB's `simulink`, `open_system`, `sim()`, `get_param`, `set_param`, and `openvar` directly to OctaLink & OctaLab |
 
@@ -29,6 +29,15 @@ Applying the zero-fork, isolated-profile philosophy of [FreeCAD NX-Style](https:
   - **Docked High-DPI Figures**: Plots (`plot`, `surf`, `bode`, `step`, `tiledlayout`, `xline`, `yline`) automatically dock into zoomable Figure tabs with PNG/SVG/PDF export.
   - **Engineering Apps (`APPS` tab)**: Control System Designer (`control`), Signal Analyzer & Filter Designer (`signal`), Curve Fitter, and MATLAB↔Octave Forge Toolbox Manager — every app can generate clean `.m` scripts back into the Editor.
   - **Light & R2025a Dark Themes**: One-click switch in the Quick Access Bar.
+- **MATLAB Compiler (`mcc`) & MATLAB Coder (`codegen`) via [octc](https://github.com/Foadsf/octc)**:
+  - Run `python launch_octalab.py --install-octc` (or click **Apps → App Compiler → Install / Update octc**) to fetch and SHA-256-verify the monolithic `octc` binary into `%LOCALAPPDATA%\OctaLab\tools\octc\` (keeping global PATH clean).
+  - Compile `.m` scripts to standalone native executables (Windows/Linux/macOS, x64/ARM64/RISC-V) or standalone C11 right from the **Editor** / **Apps** tabs, **Current Folder** context menu, or the Command Window:
+    ```matlab
+    mcc -m prog.m -o my_app           % standalone native executable (octc build)
+    mcc -m prog.m --target linux-x64  % cross-compile static Linux ELF
+    codegen prog.m -o prog.c -report  % standalone portable C11 + open in Editor
+    octc doctor                       % inspect C toolchains
+    ```
 - **Seamless Embedded Simulink (OctaLink) + CLI Bridge**:
   - Open embedded OctaLink from the **Simulink** button or by typing `simulink` or `open_system('mwe_dc_motor')` in the Command Window.
   - Run block diagrams programmatically from Octave scripts and the Command Window:

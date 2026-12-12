@@ -509,6 +509,11 @@ _SVG_ICONS: dict[str, str] = {
     "help": """<svg viewBox="0 0 24 24" fill="none" stroke="#0076A8" stroke-width="1.8">
       <circle cx="12" cy="12" r="9" fill="#E3F2FD"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.8 2.1c-.9.5-1.3 1-1.3 2"/><circle cx="12" cy="17" r="1" fill="#0076A8"/>
     </svg>""",
+    "compiler": """<svg viewBox="0 0 24 24" fill="none" stroke="#005B82" stroke-width="1.7">
+      <rect x="4" y="4" width="16" height="16" rx="2.5" fill="#E1F5FE"/>
+      <path d="M9 1v3M15 1v3M9 20v3M15 20v3M1 9h3M1 15h3M20 9h3M20 15h3" stroke="#0076A8"/>
+      <path d="M14.5 9a3.5 3.5 0 1 0 0 6" stroke="#D95319" stroke-width="2.1" stroke-linecap="round"/>
+    </svg>""",
 }
 
 

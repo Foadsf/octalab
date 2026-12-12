@@ -32,12 +32,14 @@ from PyQt6.QtWidgets import (
 from octalab import __version__
 from octalab.discovery import OctaveInstall, find_octalink_dir
 from octalab.kernel import ExecutionResult, OctaveKernel
+from octalab.octc_bridge import discover_octc
 from octalab.profile import ProfilePaths
 from octalab.toolboxes import TOOLBOX_CATALOG
 from octalab.ui.apps import (
     CommandFinderDialog,
     ControlDesignerDialog,
     CurveFitterDialog,
+    OctcCompilerDialog,
     SignalAnalyzerDialog,
     ToolboxManagerDialog,
 )
@@ -167,7 +169,13 @@ class OctaLabMainWindow(QMainWindow):
         self.status_state = QLabel("Starting GNU Octave...")
         self.status_octave = QLabel(f"GNU Octave {self.install.version_str} (Isolated Profile)")
         self.status_sim = QLabel("Simulink: OctaLink Ready" if find_octalink_dir() else "Simulink: Submodule Missing")
+        octc_inst = discover_octc()
+        self.status_octc = QLabel(
+            f"Compiler: octc {octc_inst.version}" if octc_inst else "Compiler: octc (Click Apps → Compiler to install)"
+        )
         sb.addWidget(self.status_state, 1)
+        sb.addPermanentWidget(self.status_octc)
+        sb.addPermanentWidget(QLabel("  |  "))
         sb.addPermanentWidget(self.status_sim)
         sb.addPermanentWidget(QLabel("  |  "))
         sb.addPermanentWidget(self.status_octave)
@@ -204,7 +212,7 @@ class OctaLabMainWindow(QMainWindow):
         brand.setStyleSheet("font-size: 13px; font-weight: 700; letter-spacing: 0.4px;")
         lay.addWidget(brand)
 
-        sub = QLabel(f"R2025a-Style  •  GNU Octave {self.install.version_str} + OctaLink")
+        sub = QLabel(f"R2025a-Style  •  GNU Octave {self.install.version_str} + OctaLink + octc")
         sub.setStyleSheet("color: #CBE7F5; font-size: 11px; font-weight: 400;")
         lay.addWidget(sub)
 
@@ -405,10 +413,12 @@ class OctaLabMainWindow(QMainWindow):
         lay.addWidget(self._ribbon_section("SIGNAL & MATH APPS", sig_apps))
 
         mgmt_apps = self._hbox([
+            self._large_btn("App Compiler\n(mcc / octc)", "compiler", lambda: self.open_octc_compiler(mode="build"), "Compile .m to standalone native executable via octc"),
+            self._large_btn("MATLAB Coder\n(C11 / octc)", "compiler", lambda: self.open_octc_compiler(mode="emit-c"), "Generate standalone portable C11 code via octc"),
             self._large_btn("Toolbox\nManager", "toolbox", self.open_toolbox_manager, "Load/unload GNU Octave Forge packages by MATLAB Toolbox name"),
             self._large_btn("Symbolic\nDemo", "live_script", self._run_symbolic_demo, "Run Symbolic Math Toolbox quick demo via Octave symbolic"),
         ])
-        lay.addWidget(self._ribbon_section("TOOLBOXES & SYMBOLIC", mgmt_apps))
+        lay.addWidget(self._ribbon_section("CODE GENERATION, COMPILER & TOOLBOXES", mgmt_apps))
         lay.addStretch()
         return tab
 
@@ -446,6 +456,11 @@ class OctaLabMainWindow(QMainWindow):
                 self._small_btn("Toggle Breakpoint", "stop", self._toggle_editor_breakpoint),
                 self._small_btn("Clear Breakpoints", "clear", self._clear_editor_breakpoints),
             ]),
+        ])))
+
+        lay.addWidget(self._ribbon_section("DEPLOY & CODER (OCTC)", self._hbox([
+            self._large_btn("Compile\nNative (mcc)", "compiler", lambda: self.open_octc_compiler(mode="build"), "Compile active .m script to standalone native executable via octc"),
+            self._large_btn("Generate\nC11 (codegen)", "compiler", lambda: self.open_octc_compiler(mode="emit-c"), "Generate standalone C11 code from active .m script via octc"),
         ])))
         lay.addStretch()
         return tab
@@ -537,6 +552,9 @@ class OctaLabMainWindow(QMainWindow):
         self.current_folder.file_activated.connect(self.open_file)
         self.current_folder.folder_changed.connect(self.change_directory)
         self.current_folder.run_file_requested.connect(self._run_script_path)
+        self.current_folder.compile_file_requested.connect(
+            lambda p, m: self.open_octc_compiler(source_file=p, mode=m)
+        )
 
         self.history_panel.command_activated.connect(self.run_command)
         self.history_panel.create_script_requested.connect(lambda code: self.new_script("from_history.m", code))
@@ -656,6 +674,9 @@ class OctaLabMainWindow(QMainWindow):
             name = payload.get("name")
             if name:
                 self.open_variable_editor(str(name))
+        elif kind == "compiler":
+            mode = str(payload.get("mode", "build"))
+            self.open_octc_compiler(mode=mode)
         elif kind == "edit":
             f = str(payload.get("file", "")).strip()
             if not f:
@@ -988,6 +1009,23 @@ class OctaLabMainWindow(QMainWindow):
         dlg.generate_script.connect(lambda title, code: self.new_script(title, code))
         dlg.show()
 
+    def open_octc_compiler(self, source_file: Path | None = None, mode: str = "build") -> None:
+        src = source_file
+        if src is None:
+            ed = self._current_editor()
+            if ed is not None and ed.file_path is not None:
+                src = ed.file_path
+        dlg = OctcCompilerDialog(initial_source=src, initial_mode=mode, working_dir=self._current_dir, parent=self)
+        dlg.open_file_requested.connect(self.open_file)
+        dlg.octc_status_changed.connect(self._update_octc_status_badge)
+        dlg.show()
+
+    def _update_octc_status_badge(self, inst) -> None:
+        if inst:
+            self.status_octc.setText(f"Compiler: octc {inst.version}")
+        else:
+            self.status_octc.setText("Compiler: octc (Click Apps → Compiler to install)")
+
     def _run_symbolic_demo(self) -> None:
         code = (
             "%% Symbolic Math Toolbox Demo\n"
@@ -1017,6 +1055,8 @@ class OctaLabMainWindow(QMainWindow):
             ("Control System Designer App", "App", self.open_control_designer),
             ("Signal Analyzer & Filter Designer App", "App", self.open_signal_analyzer),
             ("Curve Fitter App", "App", self.open_curve_fitter),
+            ("Application Compiler (mcc / octc Native Binary)", "Compiler", lambda: self.open_octc_compiler(mode="build")),
+            ("MATLAB Coder (codegen / octc Standalone C11)", "Compiler", lambda: self.open_octc_compiler(mode="emit-c")),
             ("Add-On / Toolbox Manager", "Environment", self.open_toolbox_manager),
             ("Toggle MATLAB Light / Dark Theme", "Environment", self.toggle_theme),
             ("Clear Workspace (clear)", "Workspace", lambda: self.run_command("clear;")),

@@ -1,3 +1,6 @@
 [submodule "vendor/octalink"]
 	path = vendor/octalink
 	url = https://github.com/Foadsf/octalink.git
+[submodule "vendor/octc"]
+	path = vendor/octc
+	url = https://github.com/Foadsf/octc.git

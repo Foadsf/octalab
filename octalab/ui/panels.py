@@ -330,6 +330,7 @@ class CurrentFolderPanel(QWidget):
     file_activated = pyqtSignal(Path)
     folder_changed = pyqtSignal(Path)
     run_file_requested = pyqtSignal(Path)
+    compile_file_requested = pyqtSignal(Path, str)  # (path, mode: 'build' | 'emit-c')
 
     def __init__(self, initial_dir: Path, parent=None) -> None:
         super().__init__(parent)
@@ -384,6 +385,13 @@ class CurrentFolderPanel(QWidget):
                 a_run = QAction("Run Script", self)
                 a_run.triggered.connect(lambda: self.run_file_requested.emit(p))
                 menu.addAction(a_run)
+                menu.addSeparator()
+                a_mcc = QAction("Compile to Native Executable (octc / mcc)", self)
+                a_mcc.triggered.connect(lambda: self.compile_file_requested.emit(p, "build"))
+                menu.addAction(a_mcc)
+                a_cg = QAction("Generate Standalone C11 (octc / codegen)", self)
+                a_cg.triggered.connect(lambda: self.compile_file_requested.emit(p, "emit-c"))
+                menu.addAction(a_cg)
         elif p.is_dir():
             a_cd = QAction("Set as Current Folder", self)
             a_cd.triggered.connect(lambda: (self.set_directory(p), self.folder_changed.emit(p)))

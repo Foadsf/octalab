@@ -28,8 +28,9 @@ import tempfile
 from pathlib import Path
 
 from octalab import __version__
-from octalab.discovery import discover_octaves, find_octalink_dir
+from octalab.discovery import discover_octaves, find_octalink_dir, find_octc_dir
 from octalab.kernel import OctaveKernel
+from octalab.octc_bridge import discover_octc, install_octc_release
 from octalab.profile import ensure_profile
 
 
@@ -41,6 +42,12 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("files", nargs="*", help="Scripts (.m), Live Scripts (.omlx), or Simulink models (.json) to open.")
     p.add_argument("--list", action="store_true", help="List discovered GNU Octave installations and OctaLink status.")
     p.add_argument("--octave", metavar="PATH", help="Explicit path to octave-cli / octave executable.")
+    p.add_argument("--octc", metavar="PATH", help="Explicit path to octc AOT compiler binary.")
+    p.add_argument(
+        "--install-octc",
+        action="store_true",
+        help="Download and SHA-256-verify the official Foadsf/octc release binary into OctaLab's isolated tools dir.",
+    )
     p.add_argument("--profile-dir", metavar="DIR", help="Override private profile directory.")
     p.add_argument("--reset-profile", action="store_true", help="Wipe and recreate the private OctaLab profile.")
     p.add_argument("--model", metavar="NAME_OR_PATH", help="Open a Simulink (OctaLink) model on startup.")
@@ -54,7 +61,7 @@ def _build_parser() -> argparse.ArgumentParser:
     return p
 
 
-def _cmd_list(explicit: str | None) -> int:
+def _cmd_list(explicit: str | None, explicit_octc: str | None = None) -> int:
     installs = discover_octaves(explicit)
     if not installs:
         print("No GNU Octave installation found. Install GNU Octave or pass --octave PATH.")
@@ -65,6 +72,13 @@ def _cmd_list(explicit: str | None) -> int:
             print(f"  {i}. GNU Octave {inst.version_str}: {inst.cli_exe}{gui_s}")
     ol = find_octalink_dir()
     print(f"OctaLink submodule: {ol if ol else 'MISSING (run: git submodule update --init)'}")
+    oc_dir = find_octc_dir()
+    print(f"octc submodule:     {oc_dir if oc_dir else 'MISSING (run: git submodule update --init)'}")
+    oc_bin = discover_octc(explicit_octc)
+    if oc_bin:
+        print(f"octc binary:        {oc_bin.version} ({oc_bin.source}): {oc_bin.exe}")
+    else:
+        print("octc binary:        not installed (run: python launch_octalab.py --install-octc)")
     return 0 if installs else 1
 
 
@@ -193,8 +207,16 @@ def _cmd_smoke_test(outdir: Path, install) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
+    if args.install_octc:
+        print("Downloading and verifying Foadsf/octc latest release into OctaLab isolated tools dir...")
+        inst_oc = install_octc_release()
+        print(f"Installed octc {inst_oc.version} at {inst_oc.exe}")
+        return 0
+    if args.octc:
+        import os
+        os.environ["OCTALAB_OCTC"] = args.octc
     if args.list:
-        return _cmd_list(args.octave)
+        return _cmd_list(args.octave, args.octc)
 
     installs = discover_octaves(args.octave)
     if not installs:

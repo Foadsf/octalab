@@ -153,3 +153,73 @@ def test_gui_editor_live_script_and_embedded_octalink(tmp_path: Path):
     assert panel.octalink_win.root_scene.variables["J_test"] == "0.025"
     panel.close()
     app.processEvents()
+
+
+def test_octc_discovery_translators_and_dialog(tmp_path: Path):
+    from PyQt6.QtWidgets import QApplication
+    from octalab.discovery import find_octc_dir
+    from octalab.octc_bridge import discover_octc, translate_codegen_args, translate_mcc_args
+    from octalab.ui.apps import OctcCompilerDialog
+
+    assert find_octc_dir() is not None
+    assert discover_octc(explicit="C:/nonexistent/octc.exe") is None
+    inst = discover_octc()
+    assert inst is not None and inst.exe.is_file()
+
+    prog = tmp_path / "demo.m"
+    prog.write_text("disp(42);\n", encoding="utf-8")
+
+    mcc_args, mcc_out = translate_mcc_args(["-m", "demo.m", "-o", "myapp", "-d", "dist", "--target", "linux-x64"], tmp_path)
+    assert mcc_args[0] == "build"
+    assert "--target" in mcc_args and "linux-x64" in mcc_args
+    assert mcc_out.endswith("myapp")
+
+    cg_args, cg_out, want_rep = translate_codegen_args(["demo.m", "-o", "demo_gen.c", "-report"], tmp_path)
+    assert cg_args[0] == "emit-c"
+    assert cg_out.endswith("demo_gen.c")
+    assert want_rep is True
+
+    app = QApplication.instance() or QApplication(["pytest-octalab"])
+    dlg = OctcCompilerDialog(initial_source=prog, initial_mode="build", working_dir=tmp_path)
+    assert "octc" in dlg.status_lbl.text().lower()
+    dlg.close()
+    app.processEvents()
+
+
+def test_octc_mcc_and_codegen_live_native_compilation(live_kernel: OctaveKernel, tmp_path: Path):
+    import os
+    import subprocess
+
+    prog = tmp_path / "hello_octc.m"
+    prog.write_text(
+        "A = magic(3);\n"
+        "fprintf('OCTC_NATIVE_TRACE=%d\\n', round(trace(A)));\n",
+        encoding="utf-8",
+    )
+    prog_oct = str(prog).replace("\\", "/")
+    out_c = tmp_path / "hello_octc.c"
+    out_c_oct = str(out_c).replace("\\", "/")
+    out_dir = tmp_path / "bin"
+    out_dir_oct = str(out_dir).replace("\\", "/")
+
+    # 1. MATLAB Coder (`codegen`) -> standalone C11 file
+    r_cg = live_kernel.execute(f"codegen('{prog_oct}', '-o', '{out_c_oct}');")
+    assert r_cg.ok, r_cg.error
+    assert out_c.is_file() and out_c.stat().st_size > 1000
+
+    # 2. MATLAB Compiler (`mcc -m`) -> real standalone native executable
+    r_mcc = live_kernel.execute(f"mcc('-m', '{prog_oct}', '-o', 'hello_native', '-d', '{out_dir_oct}');")
+    assert r_mcc.ok, r_mcc.error
+
+    exe = out_dir / ("hello_native.exe" if os.name == "nt" else "hello_native")
+    assert exe.is_file() and exe.stat().st_size > 10000
+
+    # 3. Execute the compiled native standalone binary directly (no Octave process!)
+    run = subprocess.run([str(exe)], capture_output=True, text=True, timeout=30)
+    assert run.returncode == 0, run.stderr
+    assert "OCTC_NATIVE_TRACE=15" in run.stdout
+
+    # 4. Direct `octc targets` from Octave Command Window
+    r_tgt = live_kernel.execute("octc('targets');")
+    assert r_tgt.ok, r_tgt.error
+    assert "linux-x64" in r_tgt.output and "windows-x64" in r_tgt.output

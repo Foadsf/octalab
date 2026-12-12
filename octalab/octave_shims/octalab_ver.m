@@ -3,7 +3,8 @@ function octalab_ver ()
   % Display MATLAB-style version and installed Toolbox / Octave Forge summary.
   fprintf ('--------------------------------------------------------------------------------\n');
   fprintf ('OctaLab (MATLAB + Simulink-style IDE on unmodified GNU Octave %s)\n', OCTAVE_VERSION ());
-  fprintf ('Simulink Engine: OctaLink (unmodified vendor submodule)\n');
+  fprintf ('Simulink Engine: OctaLink (unmodified vendor/octalink submodule)\n');
+  fprintf ('AOT Compiler / Coder: octc (mcc & codegen via Foadsf/octc)\n');
   fprintf ('--------------------------------------------------------------------------------\n');
   pkgs = pkg ('list');
   for k = 1:numel (pkgs)
