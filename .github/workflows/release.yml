@@ -32,6 +32,7 @@ permissions:
 
 env:
   PYTHONUTF8: "1"
+  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
 jobs:
   meta:

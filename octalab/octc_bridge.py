@@ -22,6 +22,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
@@ -154,7 +155,11 @@ def platform_asset_name() -> str:
 
 
 def _http_get_bytes(url: str, timeout: float = 120.0) -> bytes:
-    req = urllib.request.Request(url, headers={"User-Agent": "OctaLab-octc-installer/0.1"})
+    headers = {"User-Agent": "OctaLab-octc-installer/0.1"}
+    token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+    if token and url.startswith("https://api.github.com/"):
+        headers["Authorization"] = f"Bearer {token}"
+    req = urllib.request.Request(url, headers=headers)
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return resp.read()
 
@@ -181,12 +186,27 @@ def install_octc_release(
     progress_cb: Callable[[int, int], None] | None = None,
 ) -> OctcInstall:
     """Download and SHA-256-verify the official Foadsf/octc monolithic binary."""
-    api_url = OCTC_RELEASES_API if tag == "latest" else OCTC_TAG_API.format(tag=tag)
-    meta = json.loads(_http_get_bytes(api_url, timeout=30.0).decode("utf-8"))
-    rel_tag = str(meta.get("tag_name", tag))
-    assets = {a["name"]: a["browser_download_url"] for a in meta.get("assets", [])}
-
     asset_name = platform_asset_name()
+    api_url = OCTC_RELEASES_API if tag == "latest" else OCTC_TAG_API.format(tag=tag)
+    try:
+        meta = json.loads(_http_get_bytes(api_url, timeout=30.0).decode("utf-8"))
+        rel_tag = str(meta.get("tag_name", tag))
+        assets = {a["name"]: a["browser_download_url"] for a in meta.get("assets", [])}
+    except urllib.error.HTTPError as exc:
+        if exc.code != 403:
+            raise
+        # Fallback to direct GitHub release download URLs (never API rate-limited).
+        rel_tag = tag
+        base = (
+            "https://github.com/Foadsf/octc/releases/latest/download"
+            if tag == "latest"
+            else f"https://github.com/Foadsf/octc/releases/download/{tag}"
+        )
+        assets = {
+            asset_name: f"{base}/{asset_name}",
+            "SHA256SUMS": f"{base}/SHA256SUMS",
+        }
+
     if asset_name not in assets:
         raise RuntimeError(f"Release {rel_tag} has no asset named {asset_name}.")
 
