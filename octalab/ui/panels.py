@@ -1002,6 +1002,12 @@ class FigureViewerWidget(QWidget):
         if not self._orig_pix.isNull():
             _QApp.clipboard().setPixmap(self._orig_pix)
 
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if self._fit_mode:
+            from PyQt6.QtCore import QTimer
+            QTimer.singleShot(0, self._render_pixmap)
+
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         if self._fit_mode:

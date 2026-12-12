@@ -109,19 +109,152 @@ static int mkdir_p(const char *path) {
     return 0;
 }
 
-static int ensure_parent_dir(const char *filepath) {
-    char tmp[4096];
-    size_t len = strlen(filepath);
-    if (len >= sizeof(tmp)) return -1;
-    memcpy(tmp, filepath, len + 1);
-    for (size_t i = len; i > 0; --i) {
-        if (tmp[i - 1] == '/' || tmp[i - 1] == '\\') {
-            tmp[i - 1] = '\0';
-            return mkdir_p(tmp);
-        }
+static int ensure_parent_dir_cached(const char *filepath, char last_dir[4096]) {
+    const char *sep = NULL;
+    for (const char *p = filepath; *p; ++p) {
+        if (*p == '/' || *p == '\\') sep = p;
     }
-    return 0;
+    if (!sep) return 0;
+    size_t dlen = (size_t)(sep - filepath);
+    if (dlen >= 4096) return -1;
+    if (last_dir[0] && strlen(last_dir) == dlen && memcmp(last_dir, filepath, dlen) == 0) {
+        return 0;
+    }
+    memcpy(last_dir, filepath, dlen);
+    last_dir[dlen] = '\0';
+    return mkdir_p(last_dir);
 }
+
+#ifdef _WIN32
+/* Lightweight zero-dependency Win32 first-run unpack progress splash */
+typedef struct {
+    HWND hwnd;
+    int pct;
+    int active;
+} SplashWin;
+
+static SplashWin g_splash = { NULL, 0, 0 };
+
+static LRESULT CALLBACK splash_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_PAINT) {
+        PAINTSTRUCT ps;
+        HDC hdc = BeginPaint(hwnd, &ps);
+        RECT rc;
+        GetClientRect(hwnd, &rc);
+
+        HBRUSH bg = CreateSolidBrush(RGB(255, 255, 255));
+        FillRect(hdc, &rc, bg);
+        DeleteObject(bg);
+
+        /* MATLAB-blue top accent bar */
+        RECT hdr = { 0, 0, rc.right, 34 };
+        HBRUSH blue = CreateSolidBrush(RGB(0, 118, 168));
+        FillRect(hdc, &hdr, blue);
+        DeleteObject(blue);
+
+        /* Subtle border */
+        HBRUSH bdr = CreateSolidBrush(RGB(0, 91, 130));
+        FrameRect(hdc, &rc, bdr);
+        DeleteObject(bdr);
+
+        SetBkMode(hdc, TRANSPARENT);
+        HFONT f_title = CreateFontA(18, 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET,
+                                    OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                                    DEFAULT_PITCH | FF_SWISS, "Segoe UI");
+        HFONT f_body = CreateFontA(15, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET,
+                                   OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                                   DEFAULT_PITCH | FF_SWISS, "Segoe UI");
+
+        HGDIOBJ old_f = SelectObject(hdc, f_title);
+        SetTextColor(hdc, RGB(255, 255, 255));
+        RECT trc = { 16, 6, rc.right - 16, 30 };
+        DrawTextA(hdc, "OctaLab R2025a", -1, &trc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+
+        SelectObject(hdc, f_body);
+        SetTextColor(hdc, RGB(40, 50, 62));
+        char msg_buf[128];
+        snprintf(msg_buf, sizeof(msg_buf),
+                 "Preparing portable runtime (first launch only)... %d%%", g_splash.pct);
+        RECT mrc = { 16, 46, rc.right - 16, 70 };
+        DrawTextA(hdc, msg_buf, -1, &mrc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+
+        /* Progress track + fill */
+        RECT track = { 16, 76, rc.right - 16, 92 };
+        HBRUSH trk_br = CreateSolidBrush(RGB(224, 232, 240));
+        FillRect(hdc, &track, trk_br);
+        DeleteObject(trk_br);
+
+        int pct = g_splash.pct < 0 ? 0 : (g_splash.pct > 100 ? 100 : g_splash.pct);
+        int fill_w = (int)((track.right - track.left) * pct / 100);
+        if (fill_w > 0) {
+            RECT fill = { track.left, track.top, track.left + fill_w, track.bottom };
+            HBRUSH fl_br = CreateSolidBrush(RGB(0, 118, 168));
+            FillRect(hdc, &fill, fl_br);
+            DeleteObject(fl_br);
+        }
+
+        SelectObject(hdc, old_f);
+        DeleteObject(f_title);
+        DeleteObject(f_body);
+        EndPaint(hwnd, &ps);
+        return 0;
+    }
+    return DefWindowProcA(hwnd, msg, wp, lp);
+}
+
+static void splash_open(int show_ui) {
+    if (!show_ui) return;
+    WNDCLASSA wc;
+    memset(&wc, 0, sizeof(wc));
+    wc.lpfnWndProc = splash_wndproc;
+    wc.hInstance = GetModuleHandleA(NULL);
+    wc.lpszClassName = "OctaLabSplashWnd";
+    wc.hCursor = LoadCursorA(NULL, IDC_WAIT);
+    RegisterClassA(&wc);
+
+    int w = 440, h = 112;
+    int sw = GetSystemMetrics(SM_CXSCREEN);
+    int sh = GetSystemMetrics(SM_CYSCREEN);
+    int x = (sw > w) ? (sw - w) / 2 : 40;
+    int y = (sh > h) ? (sh - h) / 2 : 40;
+    g_splash.pct = 0;
+    g_splash.hwnd = CreateWindowExA(
+        WS_EX_TOPMOST | WS_EX_TOOLWINDOW, "OctaLabSplashWnd", "OctaLab R2025a",
+        WS_POPUP | WS_VISIBLE, x, y, w, h, NULL, NULL, wc.hInstance, NULL
+    );
+    if (g_splash.hwnd) {
+        g_splash.active = 1;
+        ShowWindow(g_splash.hwnd, SW_SHOWNOACTIVATE);
+        UpdateWindow(g_splash.hwnd);
+    }
+}
+
+static void splash_update(int pct) {
+    if (!g_splash.active || !g_splash.hwnd) return;
+    if (pct != g_splash.pct) {
+        g_splash.pct = pct;
+        InvalidateRect(g_splash.hwnd, NULL, FALSE);
+        UpdateWindow(g_splash.hwnd);
+    }
+    MSG msg;
+    while (PeekMessageA(&msg, g_splash.hwnd, 0, 0, PM_REMOVE)) {
+        TranslateMessage(&msg);
+        DispatchMessageA(&msg);
+    }
+}
+
+static void splash_close(void) {
+    if (g_splash.hwnd) {
+        DestroyWindow(g_splash.hwnd);
+        g_splash.hwnd = NULL;
+    }
+    g_splash.active = 0;
+}
+#else
+static void splash_open(int show_ui) { (void)show_ui; }
+static void splash_update(int pct) { (void)pct; }
+static void splash_close(void) {}
+#endif
 
 static int is_safe_relpath(const char *rel) {
     if (!rel || rel[0] == '\0' || rel[0] == '/' || rel[0] == '\\') return 0;
@@ -208,7 +341,7 @@ static int sr_copy_to_file(StreamReader *sr, FILE *fp, uint64_t n) {
     return 0;
 }
 
-static int unpack_payload(const uint8_t *comp, size_t comp_size, const char *dest_dir) {
+static int unpack_payload(const uint8_t *comp, size_t comp_size, const char *dest_dir, int show_ui) {
     StreamReader sr;
     if (sr_init(&sr, comp, comp_size) != 0) {
         fail_msg("Failed to initialize zstd decompressor.");
@@ -219,6 +352,12 @@ static int unpack_payload(const uint8_t *comp, size_t comp_size, const char *des
         fail_msg("Failed to create runtime cache directory.");
         return -1;
     }
+
+    splash_open(show_ui);
+    char last_dir[4096];
+    last_dir[0] = '\0';
+    unsigned long file_count = 0;
+    int last_pct = -1;
 
     int rc = 0;
     for (;;) {
@@ -246,8 +385,9 @@ static int unpack_payload(const uint8_t *comp, size_t comp_size, const char *des
 
         if (etype == 'D') {
             mkdir_p(full);
+            snprintf(last_dir, sizeof(last_dir), "%s", full);
         } else if (etype == 'F') {
-            ensure_parent_dir(full);
+            ensure_parent_dir_cached(full, last_dir);
 #ifndef _WIN32
             unlink(full);
 #endif
@@ -269,12 +409,22 @@ static int unpack_payload(const uint8_t *comp, size_t comp_size, const char *des
 #else
             (void)mode;
 #endif
+            if ((++file_count & 127UL) == 0 && comp_size > 0) {
+                int pct = (int)((sr.zin.pos * 100ULL) / comp_size);
+                if (pct > 99) pct = 99;
+                splash_update(pct);
+                if (pct != last_pct && (pct % 10 == 0)) {
+                    last_pct = pct;
+                    fprintf(stderr, "[OctaLab] Preparing portable runtime... %d%%\n", pct);
+                    fflush(stderr);
+                }
+            }
         } else if (etype == 'L') {
             if (dlen >= 2048) { rc = -1; break; }
             char target[2048];
             if (sr_read_exact(&sr, (uint8_t *)target, (size_t)dlen) != 0) { rc = -1; break; }
             target[dlen] = '\0';
-            ensure_parent_dir(full);
+            ensure_parent_dir_cached(full, last_dir);
 #ifndef _WIN32
             unlink(full);
             if (symlink(target, full) != 0) {
@@ -292,6 +442,8 @@ static int unpack_payload(const uint8_t *comp, size_t comp_size, const char *des
         }
     }
 
+    splash_update(100);
+    splash_close();
     sr_free(&sr);
     if (rc != 0) fail_msg("Corrupted or truncated OctaLab payload.");
     return rc;
@@ -438,13 +590,56 @@ static int load_embedded_payload(
 #endif
 }
 
-static int ensure_runtime_unpacked(char out_dir[4096]) {
-    uint8_t *payload = NULL;
-    size_t payload_size = 0;
-    int owned = 0;
-    char key[33];
+/* Fast-path footer read: reads ONLY the 96-byte footer (or Mach-O header)
+ * so warm launches NEVER allocate or read hundreds of MB of compressed payload. */
+static int read_runtime_key_fast(char out_key[33]) {
+    memset(out_key, 0, 33);
+#if defined(__APPLE__) && defined(OCTALAB_MACHO_SECTION)
+    unsigned long sect_size = 0;
+    uint8_t *sect = getsectiondata(&_mh_execute_header, "__DATA", "__octalab_sfx", &sect_size);
+    if (!sect || sect_size <= 48 || memcmp(sect, SFX_MAGIC, 15) != 0) return -1;
+    memcpy(out_key, sect + 16, 32);
+    out_key[32] = '\0';
+    return 0;
+#else
+    char self_path[4096];
+#ifdef _WIN32
+    DWORD n = GetModuleFileNameA(NULL, self_path, (DWORD)sizeof(self_path));
+    if (n == 0 || n >= sizeof(self_path)) return -1;
+#else
+    ssize_t n = readlink("/proc/self/exe", self_path, sizeof(self_path) - 1);
+    if (n <= 0) return -1;
+    self_path[n] = '\0';
+#endif
+    FILE *fp = fopen(self_path, "rb");
+    if (!fp) return -1;
+#ifdef _WIN32
+    _fseeki64(fp, 0, SEEK_END);
+    int64_t fsize = _ftelli64(fp);
+#else
+    fseeko(fp, 0, SEEK_END);
+    int64_t fsize = (int64_t)ftello(fp);
+#endif
+    if (fsize < SFX_FOOTER_SIZE) { fclose(fp); return -1; }
+#ifdef _WIN32
+    _fseeki64(fp, fsize - SFX_FOOTER_SIZE, SEEK_SET);
+#else
+    fseeko(fp, fsize - SFX_FOOTER_SIZE, SEEK_SET);
+#endif
+    uint8_t footer[SFX_FOOTER_SIZE];
+    if (fread(footer, 1, SFX_FOOTER_SIZE, fp) != SFX_FOOTER_SIZE) { fclose(fp); return -1; }
+    fclose(fp);
+    if (memcmp(footer, SFX_MAGIC, 15) != 0) return -1;
+    memcpy(out_key, footer + 40, 32);
+    out_key[32] = '\0';
+    return 0;
+#endif
+}
 
-    if (load_embedded_payload(&payload, &payload_size, &owned, key) != 0) {
+static int ensure_runtime_unpacked(char out_dir[4096], int show_ui) {
+    char key[33];
+    if (read_runtime_key_fast(key) != 0) {
+        fail_msg("Executable has no valid embedded OctaLab payload.");
         return -1;
     }
 
@@ -455,35 +650,43 @@ static int ensure_runtime_unpacked(char out_dir[4096]) {
     char ready_file[4096];
     snprintf(ready_file, sizeof(ready_file), "%s%c.octalab-ready", out_dir, PATH_SEP);
 
-    if (!file_exists(ready_file)) {
-        char staging[4096];
-        snprintf(staging, sizeof(staging), "%s.unpacking-%lu", out_dir,
-#ifdef _WIN32
-                 (unsigned long)GetCurrentProcessId()
-#else
-                 (unsigned long)getpid()
-#endif
-        );
-        int rc = unpack_payload(payload, payload_size, staging);
-        if (owned) free(payload);
-        if (rc != 0) return -1;
+    /* Warm-launch fast path: zero payload read, <1ms check */
+    if (file_exists(ready_file)) {
+        return 0;
+    }
 
-        char stage_ready[4096];
-        snprintf(stage_ready, sizeof(stage_ready), "%s%c.octalab-ready", staging, PATH_SEP);
-        FILE *rf = fopen(stage_ready, "wb");
-        if (rf) {
-            fputs(key, rf);
-            fclose(rf);
+    uint8_t *payload = NULL;
+    size_t payload_size = 0;
+    int owned = 0;
+    if (load_embedded_payload(&payload, &payload_size, &owned, key) != 0) {
+        return -1;
+    }
+
+    char staging[4096];
+    snprintf(staging, sizeof(staging), "%s.unpacking-%lu", out_dir,
+#ifdef _WIN32
+             (unsigned long)GetCurrentProcessId()
+#else
+             (unsigned long)getpid()
+#endif
+    );
+    int rc = unpack_payload(payload, payload_size, staging, show_ui);
+    if (owned) free(payload);
+    if (rc != 0) return -1;
+
+    char stage_ready[4096];
+    snprintf(stage_ready, sizeof(stage_ready), "%s%c.octalab-ready", staging, PATH_SEP);
+    FILE *rf = fopen(stage_ready, "wb");
+    if (rf) {
+        fputs(key, rf);
+        fclose(rf);
+    }
+    /* Atomic publish into final runtime directory */
+    if (rename(staging, out_dir) != 0) {
+        if (!file_exists(ready_file)) {
+            /* Fallback: use staging directly if rename collided */
+            snprintf(out_dir, 4096, "%s", staging);
         }
-        /* Atomic publish into final runtime directory */
-        if (rename(staging, out_dir) != 0) {
-            if (!file_exists(ready_file)) {
-                /* Fallback: use staging directly if rename collided */
-                snprintf(out_dir, 4096, "%s", staging);
-            }
-        }
-    } else {
-        if (owned) free(payload);
     }
     return 0;
 }
@@ -508,8 +711,18 @@ static void append_quoted_arg(char *dst, size_t cap, const char *arg) {
 #endif
 
 int main(int argc, char **argv) {
+    int show_ui = 1;
+    for (int i = 1; i < argc; ++i) {
+        if (strcmp(argv[i], "--headless-check") == 0 ||
+            strcmp(argv[i], "--smoke-test") == 0 ||
+            strcmp(argv[i], "--list") == 0 ||
+            strcmp(argv[i], "--help") == 0 ||
+            strcmp(argv[i], "-h") == 0) {
+            show_ui = 0;
+        }
+    }
     char rt[4096];
-    if (ensure_runtime_unpacked(rt) != 0) {
+    if (ensure_runtime_unpacked(rt, show_ui) != 0) {
         return 1;
     }
 

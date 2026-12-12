@@ -60,6 +60,11 @@ QTabWidget#Toolstrip::pane {
     border-bottom: 1px solid #C8CDD2;
     background: #F5F6F7;
 }
+QTabWidget#Toolstrip QScrollArea,
+QTabWidget#Toolstrip QScrollArea > QWidget > QWidget {
+    background: transparent;
+    border: 0;
+}
 QTabWidget#Toolstrip > QTabBar {
     background: #0076A8;
     qproperty-drawBase: 0;
@@ -309,6 +314,11 @@ QTabWidget#Toolstrip::pane {
     border-bottom: 1px solid #2D333B;
     background: #22272E;
 }
+QTabWidget#Toolstrip QScrollArea,
+QTabWidget#Toolstrip QScrollArea > QWidget > QWidget {
+    background: transparent;
+    border: 0;
+}
 QTabWidget#Toolstrip > QTabBar {
     background: #0B354E;
     qproperty-drawBase: 0;
@@ -359,6 +369,19 @@ QFrame#AddressBar {
     background: #1D2128;
     border-bottom: 1px solid #30363D;
     padding: 2px 6px;
+}
+QFrame#AddressBar QPushButton,
+QFrame#AddressBar QToolButton {
+    background: #252B34;
+    color: #D0D7DE;
+    border: 1px solid #38414C;
+    border-radius: 3px;
+    padding: 2px 7px;
+}
+QFrame#AddressBar QPushButton:hover,
+QFrame#AddressBar QToolButton:hover {
+    background: #2F3845;
+    border-color: #58B8F0;
 }
 QToolButton.BreadcrumbChip {
     background: transparent;
@@ -445,16 +468,24 @@ QToolButton#FxButton {
     font-size: 11px;
     padding: 1px 5px;
 }
-QPushButton {
+QPushButton, QToolButton {
     background: #2A303A;
     color: #E6EDF3;
     border: 1px solid #3F4754;
     border-radius: 3px;
     padding: 4px 11px;
 }
-QPushButton:hover {
+QToolButton {
+    padding: 3px 8px;
+}
+QPushButton:hover, QToolButton:hover {
     background: #364152;
     border-color: #4CA6E0;
+}
+QToolButton:checked {
+    background: #005B82;
+    color: #FFFFFF;
+    border-color: #58B8F0;
 }
 QPushButton#PrimaryBtn {
     background: #0076A8;

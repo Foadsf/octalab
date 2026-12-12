@@ -155,6 +155,7 @@ class OctaveKernel:
         init_path = str(self.profile.octaverc_file).replace("\\", "/").replace("'", "''")
         boot_cmd = (
             "PS1(''); PS2(''); crash_dumps_octave_core(false); "
+            "try; warning('off', 'Octave:graphics:fltk'); catch; end; "
             f"source('{init_path}'); "
             f"fprintf('\\n{READY_MARKER}\\n'); fflush(stdout);\n"
         )
@@ -359,8 +360,11 @@ class OctaveKernel:
                         finished = True
                         break
 
-                    # Strip any stray interactive prompts
+                    # Strip any stray interactive prompts and benign fontconfig/fltk noise
                     clean = re.sub(r"^(?:octave:\d+>\s*)+", "", line)
+                    stripped = clean.strip()
+                    if stripped.startswith("DEBUG: FC_WEIGHT") or stripped.startswith("warning: using the fltk graphics toolkit") or stripped.startswith("The FLTK graphics toolkit is not actively maintained") or stripped.startswith("of limitations that are unlikely to be fixed") or stripped.startswith("The qt toolkit is recommended instead"):
+                        continue
 
                     m_done = DONE_RE.search(clean)
                     if m_done and int(m_done.group(1)) == seq:

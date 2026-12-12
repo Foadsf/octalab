@@ -17,6 +17,7 @@ from typing import Any
 
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import (
+    QDockWidget,
     QFrame,
     QGridLayout,
     QHBoxLayout,
@@ -24,6 +25,7 @@ from PyQt6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QStackedWidget,
     QToolBar,
     QVBoxLayout,
@@ -211,6 +213,12 @@ class SimulinkPanel(QWidget):
 
             win = octalink_gui.OctaLinkMainWindow()
             win.setWindowFlags(Qt.WindowType.Widget)
+            win.setMinimumSize(0, 0)
+            win.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
+            for dock in win.findChildren(QDockWidget):
+                dock.setMinimumSize(0, 0)
+            if win.centralWidget() is not None:
+                win.centralWidget().setMinimumSize(0, 0)
             if self.octave_executable:
                 win.octave_executable = self.octave_executable
 
@@ -250,9 +258,17 @@ class SimulinkPanel(QWidget):
                     continue
                 tb.setVisible(False)
                 self._hidden_toolbars.append(tb)
+            # Hide secondary bottom/duplicate docks when embedded inside OctaLab so the
+            # Simulink block diagram canvas gets generous vertical space (not squeezed to 7%).
+            for dock in win.findChildren(QDockWidget):
+                title = (dock.windowTitle() or "").lower()
+                if "diagnostic" in title or "model browser" in title:
+                    dock.setVisible(False)
         else:
             for tb in self._hidden_toolbars:
                 tb.setVisible(True)
+            for dock in win.findChildren(QDockWidget):
+                dock.setVisible(True)
 
     def open_model(self, model_spec: str | Path) -> bool:
         if not self.octalink_win:

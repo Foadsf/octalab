@@ -3,11 +3,12 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
 from PyQt6.QtCore import QSize, Qt
-from PyQt6.QtGui import QAction, QFont, QKeySequence, QShortcut
+from PyQt6.QtGui import QAction, QFont, QGuiApplication, QKeySequence, QShortcut
 from PyQt6.QtWidgets import (
     QApplication,
     QDockWidget,
@@ -20,6 +21,8 @@ from PyQt6.QtWidgets import (
     QMainWindow,
     QMenu,
     QMessageBox,
+    QScrollArea,
+    QSizePolicy,
     QSplitter,
     QStatusBar,
     QTabWidget,
@@ -90,17 +93,54 @@ class OctaLabMainWindow(QMainWindow):
 
         self.setWindowTitle(f"OctaLab R2025a")
         self.setWindowIcon(make_icon("app", 32))
-        self.resize(1440, 880)
+        self._ribbon_scope = "Main"
+        self._btn_id_counts: dict[str, int] = {}
 
         self.kernel = OctaveKernel(install=install, profile=profile, cwd=self._current_dir, embed_figures=True)
         self.bridge = QtOctaveBridge(self.kernel, self)
 
         self._build_ui()
+        self._fit_to_screen()
         self._wire_signals()
         self._register_shortcuts()
         self._apply_theme(self._dark)
 
         self.bridge.start()
+
+    def _fit_to_screen(self) -> None:
+        """Fit initial desktop geometry inside the primary monitor's available area (HiDPI-safe)."""
+        screen = QGuiApplication.primaryScreen()
+        if screen is not None:
+            avail = screen.availableGeometry()
+            target_w = min(1440, max(960, avail.width() - 24))
+            target_h = min(860, max(620, avail.height() - 40))
+            self.resize(target_w, target_h)
+            x = avail.x() + max(0, (avail.width() - target_w) // 2)
+            y = avail.y() + max(0, (avail.height() - target_h) // 2)
+            self.move(x, y)
+        else:
+            self.resize(1360, 820)
+
+    def _wrap_ribbon_page(self, scope: str, builder) -> QScrollArea:
+        self._ribbon_scope = scope
+        page = builder()
+        scroll = QScrollArea()
+        scroll.setObjectName(f"RibbonScroll_{scope}")
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        scroll.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        scroll.setMinimumWidth(0)
+        scroll.setWidget(page)
+        return scroll
+
+    def _assign_btn_id(self, btn: QToolButton, text: str) -> None:
+        slug = re.sub(r"[^A-Za-z0-9]+", "", text.title()) or "Button"
+        base = f"Ribbon{self._ribbon_scope}_{slug}"
+        count = self._btn_id_counts.get(base, 0) + 1
+        self._btn_id_counts[base] = count
+        btn.setObjectName(base if count == 1 else f"{base}_{count}")
 
     # ------------------------------------------------------------------
     # UI Construction (Unified MATLAB R2025a Toolstrip + 4-Panel Desktop)
@@ -114,13 +154,15 @@ class OctaLabMainWindow(QMainWindow):
         # 1. Unified MATLAB Toolstrip with Corner Quick Access Toolbar + Search Documentation Pill
         self.toolstrip = QTabWidget()
         self.toolstrip.setObjectName("Toolstrip")
-        self.toolstrip.setFixedHeight(130)
+        self.toolstrip.setFixedHeight(144)
+        self.toolstrip.setMinimumWidth(0)
+        self.toolstrip.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.toolstrip.setCornerWidget(self._build_top_right_strip(), Qt.Corner.TopRightCorner)
-        self.toolstrip.addTab(self._build_home_tab(), "HOME")
-        self.toolstrip.addTab(self._build_plots_tab(), "PLOTS")
-        self.toolstrip.addTab(self._build_apps_tab(), "APPS")
-        self.toolstrip.addTab(self._build_editor_tab(), "EDITOR")
-        self.toolstrip.addTab(self._build_simulink_tab(), "SIMULINK")
+        self.toolstrip.addTab(self._wrap_ribbon_page("Home", self._build_home_tab), "HOME")
+        self.toolstrip.addTab(self._wrap_ribbon_page("Plots", self._build_plots_tab), "PLOTS")
+        self.toolstrip.addTab(self._wrap_ribbon_page("Apps", self._build_apps_tab), "APPS")
+        self.toolstrip.addTab(self._wrap_ribbon_page("Editor", self._build_editor_tab), "EDITOR")
+        self.toolstrip.addTab(self._wrap_ribbon_page("Simulink", self._build_simulink_tab), "SIMULINK")
         root_lay.addWidget(self.toolstrip)
 
         # 2. MATLAB Clickable Breadcrumb Address Bar
@@ -137,11 +179,14 @@ class OctaLabMainWindow(QMainWindow):
         self.center_tabs.currentChanged.connect(self._on_center_tab_changed)
 
         self.command_window = CommandWindow()
+        self.command_window.setObjectName("CommandWindowPanel")
+        self.command_window.setMinimumHeight(80)
+        self.center_tabs.setMinimumSize(0, 120)
         self.center_splitter.addWidget(self.center_tabs)
         self.center_splitter.addWidget(self.command_window)
         self.center_splitter.setStretchFactor(0, 3)
         self.center_splitter.setStretchFactor(1, 2)
-        self.center_splitter.setSizes([470, 230])
+        self.center_splitter.setSizes([420, 210])
         root_lay.addWidget(self.center_splitter, 1)
 
         self.setCentralWidget(root)
@@ -149,19 +194,22 @@ class OctaLabMainWindow(QMainWindow):
         # 4. Dock Panels: Current Folder (Left), Workspace & Command History (Right)
         self.current_folder = CurrentFolderPanel(self._current_dir)
         self.dock_folder = QDockWidget("Current Folder", self)
+        self.dock_folder.setObjectName("DockCurrentFolder")
         self.dock_folder.setWidget(self.current_folder)
-        self.dock_folder.setMinimumWidth(215)
+        self.dock_folder.setMinimumWidth(160)
         self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, self.dock_folder)
 
         self.workspace_panel = WorkspacePanel()
         self.dock_workspace = QDockWidget("Workspace", self)
+        self.dock_workspace.setObjectName("DockWorkspace")
         self.dock_workspace.setWidget(self.workspace_panel)
-        self.dock_workspace.setMinimumWidth(255)
+        self.dock_workspace.setMinimumWidth(180)
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.dock_workspace)
 
         self.history_panel = CommandHistoryPanel(self.profile.history_file)
         self.command_window.set_history(self.history_panel.commands())
         self.dock_history = QDockWidget("Command History", self)
+        self.dock_history.setObjectName("DockCommandHistory")
         self.dock_history.setWidget(self.history_panel)
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.dock_history)
         self.splitDockWidget(self.dock_workspace, self.dock_history, Qt.Orientation.Vertical)
@@ -213,13 +261,15 @@ class OctaLabMainWindow(QMainWindow):
         lay.setContentsMargins(6, 2, 8, 2)
         lay.setSpacing(4)
 
-        for tip, icon_name, fn in (
-            ("Save (Ctrl+S)", "save", self.save_current_tab),
-            ("Run (F5)", "run", self.run_active_editor),
-            ("Simulink", "simulink", self.open_simulink_start_page),
-            ("Switch Light / Dark Theme", "theme", self.toggle_theme),
+        for oid, aname, tip, icon_name, fn in (
+            ("QuickAccess_Save", "Quick Save", "Save (Ctrl+S)", "save", self.save_current_tab),
+            ("QuickAccess_Run", "Quick Run", "Run (F5)", "run", self.run_active_editor),
+            ("QuickAccess_Simulink", "Quick Simulink", "Open Simulink Start Page", "simulink", self.open_simulink_start_page),
+            ("QuickAccess_Theme", "Toggle Theme", "Switch Light / Dark Theme", "theme", self.toggle_theme),
         ):
             btn = QToolButton()
+            btn.setObjectName(oid)
+            btn.setAccessibleName(aname)
             btn.setIcon(make_icon(icon_name, 15))
             btn.setToolTip(tip)
             btn.clicked.connect(fn)
@@ -228,7 +278,8 @@ class OctaLabMainWindow(QMainWindow):
         self.search_box = QLineEdit()
         self.search_box.setObjectName("DocSearch")
         self.search_box.setPlaceholderText("Search Documentation, Commands & Models  (Ctrl+Shift+P)")
-        self.search_box.setFixedWidth(310)
+        self.search_box.setMinimumWidth(140)
+        self.search_box.setMaximumWidth(250)
         self.search_box.returnPressed.connect(self.open_command_finder)
         lay.addWidget(self.search_box)
         return bar
@@ -248,6 +299,7 @@ class OctaLabMainWindow(QMainWindow):
 
     def _large_btn(self, text: str, icon: str, slot, tooltip: str = "") -> QToolButton:
         b = QToolButton()
+        self._assign_btn_id(b, text)
         b.setProperty("class", "RibbonLarge")
         b.setText(text)
         b.setIcon(make_icon(icon, 24))
@@ -260,6 +312,7 @@ class OctaLabMainWindow(QMainWindow):
 
     def _small_btn(self, text: str, icon: str, slot, tooltip: str = "") -> QToolButton:
         b = QToolButton()
+        self._assign_btn_id(b, text)
         b.setProperty("class", "RibbonSmall")
         b.setText(text)
         b.setIcon(make_icon(icon, 15))

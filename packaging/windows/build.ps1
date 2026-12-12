@@ -77,8 +77,32 @@ if (-not $OctTop -or -not (Test-Path (Join-Path $OctTop.FullName "mingw64/bin/oc
 }
 Move-Item $OctTop.FullName (Join-Path $Payload "octave")
 
-# Trim build-only caches
-Get-ChildItem $EnvDir -Recurse -Directory -Include "__pycache__" -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+# Trim build-only & non-runtime bloat from Octave & conda env (cuts ~46k files / ~1.7 GB
+# uncompressed so first-run portable unpack finishes in seconds instead of minutes).
+$OctDir = Join-Path $Payload "octave"
+foreach ($rel in @(
+    "usr", "var", "etc",
+    "mingw64/include", "mingw64/qt6", "mingw64/libexec",
+    "mingw64/lib/gcc", "mingw64/lib/cmake", "mingw64/lib/pkgconfig",
+    "mingw64/share/doc", "mingw64/share/gtk-doc", "mingw64/share/info",
+    "mingw64/share/man", "mingw64/share/locale", "mingw64/share/texinfo"
+)) {
+    $p = Join-Path $OctDir $rel
+    if (Test-Path $p) { Remove-Item -Recurse -Force $p -ErrorAction SilentlyContinue }
+}
+Get-ChildItem (Join-Path $OctDir "mingw64/share") -Directory -Filter "cmake*" -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+Get-ChildItem (Join-Path $OctDir "mingw64/lib") -Filter "*.a" -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+Get-ChildItem $EnvDir -Recurse -Directory -Include "__pycache__","tests","test" -ErrorAction SilentlyContinue | Where-Object { $_.FullName -notmatch 'sympy\\core|scipy\\stats|numpy\\testing' } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+foreach ($rel in @("Library/include", "Library/share/doc", "Library/share/man", "Library/share/info")) {
+    $p = Join-Path $EnvDir $rel
+    if (Test-Path $p) { Remove-Item -Recurse -Force $p -ErrorAction SilentlyContinue }
+}
+
+# Prove trimmed GNU Octave still runs cleanly before packing
+Invoke-Checked "verify trimmed Octave" {
+    $env:OCTAVE_HOME = Join-Path $OctDir "mingw64"
+    & (Join-Path $OctDir "mingw64/bin/octave-cli.exe") --no-gui --quiet --eval "v=eig([1 2;3 4]); printf('TRIMMED_OCTAVE_OK %s %.3f\n', version, real(v(1)));"
+}
 
 # 2. Fetch SHA-256-verified monolithic octc binary for target Windows architecture
 Invoke-Checked "fetch octc" {
@@ -118,7 +142,7 @@ Invoke-Checked "cl static launcher" {
         "/I$ZstdLib" "/I$ZstdLib/common" "/I$ZstdLib/decompress" `
         "/Fo$ObjDir\" "/Fe$StubExe" `
         "$Root/packaging/sfx/octalab_launcher.c" @ZstdSrcs `
-        user32.lib
+        user32.lib gdi32.lib
 }
 
 # Verify zero dynamic VC++ / UCRT runtime dependency (hardware & OS agnostic)
