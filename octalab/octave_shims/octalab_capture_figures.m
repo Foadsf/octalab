@@ -47,7 +47,17 @@ function out_json = octalab_capture_figures (seq_id)
       end_try_catch
 
       png_path = fullfile (fig_dir, sprintf ('fig_%d_%d.png', round (fnum), round (seq_id)));
-      print (fh, png_path, '-dpng', '-r150');
+      try
+        print (fh, png_path, '-dpng', '-r150');
+      catch
+        if (any (strcmp (available_graphics_toolkits (), 'gnuplot')))
+          warning ('off', 'Octave:gnuplot-graphics');
+          graphics_toolkit (fh, 'gnuplot');
+          print (fh, png_path, '-dpng', '-r150');
+        else
+          rethrow (lasterror ());
+        endif
+      end_try_catch
 
       idx = idx + 1;
       e = struct ();
