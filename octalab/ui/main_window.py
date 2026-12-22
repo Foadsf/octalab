@@ -31,7 +31,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from octalab import __version__
+from octalab import __version__, modelica_bridge
 from octalab.discovery import OctaveInstall, find_octalink_dir
 from octalab.kernel import ExecutionResult, OctaveKernel
 from octalab.octc_bridge import discover_octc
@@ -43,6 +43,7 @@ from octalab.ui.apps import (
     CurveFitterDialog,
     DocBrowserDialog,
     ImportDataDialog,
+    JModelicaDialog,
     OctcCompilerDialog,
     PreferencesDialog,
     ProfilerDialog,
@@ -50,7 +51,7 @@ from octalab.ui.apps import (
     SignalAnalyzerDialog,
     ToolboxManagerDialog,
 )
-from octalab.ui.editor import LiveScriptEditor, MatlabCodeEditor
+from octalab.ui.editor import LiveScriptEditor, MatlabCodeEditor, ModelicaCodeEditor
 from octalab.ui.panels import (
     CommandHistoryPanel,
     CommandWindow,
@@ -105,6 +106,7 @@ class OctaLabMainWindow(QMainWindow):
         self._register_shortcuts()
         self._apply_theme(self._dark)
 
+        modelica_bridge.activate()  # for Modelica blocks in the embedded OctaLink
         self.bridge.start()
 
     def _fit_to_screen(self) -> None:
@@ -434,6 +436,7 @@ class OctaLabMainWindow(QMainWindow):
 
         lay.addWidget(self._ribbon_section("MODEL-BASED DESIGN", self._hbox([
             self._large_btn("Simulink", "simulink", self.open_simulink_start_page, "Simulink block diagram environment (OctaLink)"),
+            self._large_btn("JModelica", "modelica", self.open_jmodelica_dialog, "Modelica compiler: version and installation"),
             self._large_btn("Control System\nDesigner", "bode", self.open_control_designer, "Bode, Nyquist, Step, Pole-Zero & PID"),
         ])))
 
@@ -493,6 +496,15 @@ class OctaLabMainWindow(QMainWindow):
             ]),
         ])))
 
+        lay.addWidget(self._ribbon_section("MODELICA", self._hbox([
+            self._large_btn("New\nModel", "modelica", self.new_modelica_model, "New Modelica model (.mo)"),
+            self._vbox([
+                self._small_btn("Simulate Model", "run", lambda: self.run_modelica(action="simulate"), "Compile and simulate the open Modelica model (F5)"),
+                self._small_btn("Compile to FMU", "compiler", lambda: self.run_modelica(action="compile"), "Compile the open Modelica model to an FMU"),
+                self._small_btn("Add to Simulink", "simulink", lambda: self.run_modelica(action="insert"), "Use the open Modelica model as a block"),
+            ]),
+        ])))
+
         lay.addWidget(self._ribbon_section("DEPLOY", self._hbox([
             self._large_btn("Compile\nApp", "compiler", lambda: self.open_octc_compiler(mode="build"), "Compile active script to native executable (mcc / octc)"),
             self._large_btn("Generate\nC Code", "compiler", lambda: self.open_octc_compiler(mode="emit-c"), "Generate standalone C11 (codegen / octc)"),
@@ -523,6 +535,10 @@ class OctaLabMainWindow(QMainWindow):
                 self._small_btn("DC Motor Control", "simulink", lambda: self.open_simulink_model("mwe_dc_motor")),
                 self._small_btn("Cruise Control PI", "simulink", lambda: self.open_simulink_model("mwe_cruise_pi")),
                 self._small_btn("Van der Pol", "simulink", lambda: self.open_simulink_model("mwe_van_der_pol")),
+            ]),
+            self._vbox([
+                self._small_btn("Modelica DC Motor", "modelica", lambda: self.open_simulink_model("modelica_dc_motor")),
+                self._small_btn("Modelica Ball", "modelica", lambda: self.open_simulink_model("modelica_bouncing_ball")),
             ]),
             self._vbox([
                 self._small_btn("Inverted Pendulum", "simulink", lambda: self.open_simulink_model("mwe_inverted_pendulum")),
@@ -645,6 +661,7 @@ class OctaLabMainWindow(QMainWindow):
         self.current_folder.compile_file_requested.connect(
             lambda p, m: self.open_octc_compiler(source_file=p, mode=m)
         )
+        self.current_folder.modelica_requested.connect(lambda p, action: self.run_modelica(p, action))
 
         self.history_panel.command_activated.connect(self.run_command)
         self.history_panel.create_script_requested.connect(lambda code: self.new_script("from_history.m", code))
@@ -680,7 +697,9 @@ class OctaLabMainWindow(QMainWindow):
             self.history_panel.record(code)
         if echo:
             self.command_window.append_command(code)
-        self.bridge.execute_async(code)
+        # Without a place in the history it is a command of OctaLab itself, such as pulling
+        # the results of a diagram into the workspace.
+        self.bridge.execute_async(code, background=not record_history)
 
     def interrupt_octave(self) -> None:
         self.bridge.interrupt()
@@ -760,8 +779,12 @@ class OctaLabMainWindow(QMainWindow):
                 continue
             existing = self._figure_tabs.get(h)
             if existing is not None and self.center_tabs.indexOf(existing) >= 0:
+                # Every command captures all open figures. One comes to the front when the user's
+                # own command changed it, not when OctaLab itself ran something.
+                before = existing._orig_pix.toImage()
                 existing.update_figure(title, png, fig_meta=fig)
-                self.center_tabs.setCurrentWidget(existing)
+                if not fig.get("background") and existing._orig_pix.toImage() != before:
+                    self.center_tabs.setCurrentWidget(existing)
             else:
                 viewer = FigureViewerWidget(h, title, png, fig_meta=fig)
                 viewer.export_requested.connect(self._export_figure)
@@ -814,7 +837,8 @@ class OctaLabMainWindow(QMainWindow):
     # Editor, Live Script & Variable Editor Tabs
     # ------------------------------------------------------------------
     def new_script(self, title: str = "untitled.m", content: str = "", file_path: Path | None = None) -> MatlabCodeEditor:
-        ed = MatlabCodeEditor(file_path=file_path, dark=self._dark)
+        modelica = Path(file_path or title).suffix.lower() == ".mo"
+        ed = (ModelicaCodeEditor if modelica else MatlabCodeEditor)(file_path=file_path, dark=self._dark)
         ed.setPlainText(content)
         ed.document().setModified(False)
         ed.run_requested.connect(self._run_code_from_editor)
@@ -831,6 +855,72 @@ class OctaLabMainWindow(QMainWindow):
         self.center_tabs.setCurrentIndex(idx)
         return live
 
+    # ---- Modelica
+    def new_modelica_model(self) -> ModelicaCodeEditor:
+        """A model with one state, one input and one output to start from."""
+        modelica_bridge.octalink_support()  # puts OctaLink on the path
+        from modelica_dialog import TEMPLATE
+
+        return self.new_script("Model.mo", TEMPLATE.format(name="Model"))
+
+    def open_jmodelica_dialog(self) -> None:
+        dlg = JModelicaDialog(self)
+        dlg.installed.connect(lambda: self.status_state.setText("JModelica installed"))
+        dlg.show()
+
+    def run_modelica(self, path: Path | None = None, action: str = "simulate") -> None:
+        """Simulate or compile a Modelica file or FMU, or put it in the diagram. Default: the open editor tab."""
+        if path is None:
+            ed = self._current_editor()
+            if not isinstance(ed, ModelicaCodeEditor):
+                QMessageBox.information(self, "Modelica", "Open a Modelica file (.mo) first, or create one with New Model.")
+                return
+        else:
+            ed = next((w for w in map(self.center_tabs.widget, range(self.center_tabs.count()))
+                       if isinstance(w, ModelicaCodeEditor) and w.file_path == path.resolve()), None)
+        if ed is not None:
+            # The compiler reads the file, so what the editor shows is saved first.
+            if ed.file_path is None or ed.document().isModified():
+                self.center_tabs.setCurrentWidget(ed)
+                self.save_current_tab()
+            if ed.file_path is None or ed.document().isModified():
+                return
+            path = ed.file_path
+        path = path.resolve()
+        model_class = ""
+        if path.suffix.lower() == ".mo":
+            classes = modelica_bridge.octalink_support().classes_in(path.read_text(encoding="utf-8-sig", errors="replace"))
+            if not classes:
+                QMessageBox.information(self, "Modelica", f"{path.name} defines no model.")
+                return
+            model_class = classes[-1]
+            if len(classes) > 1:
+                model_class, ok = QInputDialog.getItem(self, "Modelica Class", "Class to use:", classes, len(classes) - 1, False)
+                if not ok:
+                    return
+            if not modelica_bridge.status()["installed"]:
+                self.open_jmodelica_dialog()
+                return
+        if action == "insert":
+            panel = self._ensure_simulink_panel()
+            self.center_tabs.setCurrentWidget(panel)
+            self.toolstrip.setCurrentIndex(4)
+            panel.add_modelica_block(path, model_class)
+            return
+
+        def quoted(text: str) -> str:
+            return "'" + text.replace("'", "''") + "'"
+
+        args = quoted(path.name if path.parent == self._current_dir else path.as_posix())
+        if model_class:
+            args += ", " + quoted(model_class)
+        if action == "compile":
+            self.run_command(f"compilemodelica({args})")
+            return
+        name = quoted(model_class or path.stem)
+        self.run_command(f"out = simmodelica({args}); figure('Name', {name}); plot(out.tout, out.yout); grid on; "
+                         f"legend(out.names, 'interpreter', 'none'); xlabel('Time (s)'); title({name}, 'interpreter', 'none');")
+
     def _run_live_cell(self, code: str, cell_widget) -> None:
         if not code.strip():
             return
@@ -842,6 +932,9 @@ class OctaLabMainWindow(QMainWindow):
         self.bridge.execute_async(code, callback=done)
 
     def _run_code_from_editor(self, code: str) -> None:
+        if isinstance(self.center_tabs.currentWidget(), ModelicaCodeEditor):
+            self.run_modelica()
+            return
         if code.strip():
             w = self.center_tabs.currentWidget()
             label = w.file_path.stem if isinstance(w, MatlabCodeEditor) and w.file_path else "untitled"
@@ -905,7 +998,7 @@ class OctaLabMainWindow(QMainWindow):
             self,
             "Open",
             str(self._current_dir),
-            "All Supported (*.m *.omlx *.json *.slx *.mat *.csv);;Scripts (*.m);;Live Scripts (*.omlx);;Simulink Models (*.json *.slx);;MAT-Files (*.mat)",
+            "All Supported (*.m *.omlx *.mo *.fmu *.json *.slx *.mat *.csv);;Scripts (*.m);;Live Scripts (*.omlx);;Modelica (*.mo *.fmu);;Simulink Models (*.json *.slx);;MAT-Files (*.mat)",
         )
         if fname:
             self.open_file(Path(fname))
@@ -927,6 +1020,9 @@ class OctaLabMainWindow(QMainWindow):
             return
         if ext == ".omlx":
             self.new_live_script(path.name, file_path=path)
+            return
+        if ext == ".fmu":
+            self.run_modelica(path, "compile")  # shows its inputs, outputs and parameters
             return
         try:
             text = path.read_text(encoding="utf-8", errors="replace")
@@ -962,7 +1058,12 @@ class OctaLabMainWindow(QMainWindow):
     def save_current_tab_as(self) -> None:
         w = self.center_tabs.currentWidget()
         if isinstance(w, MatlabCodeEditor):
-            fname, _ = QFileDialog.getSaveFileName(self, "Save As", str(self._current_dir / "untitled.m"), "Script (*.m)")
+            if isinstance(w, ModelicaCodeEditor):
+                name = re.search(r"\b(?:model|block|package|class)\s+([A-Za-z_]\w*)", w.toPlainText())
+                fname, _ = QFileDialog.getSaveFileName(
+                    self, "Save As", str(self._current_dir / f"{name.group(1) if name else 'Model'}.mo"), "Modelica (*.mo)")
+            else:
+                fname, _ = QFileDialog.getSaveFileName(self, "Save As", str(self._current_dir / "untitled.m"), "Script (*.m)")
             if fname:
                 w.file_path = Path(fname)
                 self.save_current_tab()
@@ -1257,6 +1358,7 @@ class OctaLabMainWindow(QMainWindow):
         entries: list[tuple[str, str, Any]] = [
             ("New Script", "File", lambda: self.new_script()),
             ("New Live Script", "File", lambda: self.new_live_script()),
+            ("New Modelica Model", "File", self.new_modelica_model),
             ("Open...", "File", self.open_file_dialog),
             ("Simulink Start Page", "Simulink", self.open_simulink_start_page),
             ("Blank Simulink Model", "Simulink", self.new_simulink_model),
@@ -1265,6 +1367,10 @@ class OctaLabMainWindow(QMainWindow):
             ("Inverted Pendulum Model", "Simulink", lambda: self.open_simulink_model("mwe_inverted_pendulum")),
             ("Aircraft Pitch LQR Model", "Simulink", lambda: self.open_simulink_model("mwe_aircraft_pitch_lqr")),
             ("House Heating Thermal Model", "Simulink", lambda: self.open_simulink_model("mwe_house_heating")),
+            ("Modelica DC Motor Model", "Simulink", lambda: self.open_simulink_model("modelica_dc_motor")),
+            ("Simulate Modelica Model (simmodelica)", "Modelica", lambda: self.run_modelica(action="simulate")),
+            ("Compile Modelica Model to FMU (compilemodelica)", "Modelica", lambda: self.run_modelica(action="compile")),
+            ("JModelica (install, version)", "Apps", self.open_jmodelica_dialog),
             ("Control System Designer", "Apps", self.open_control_designer),
             ("Signal Analyzer", "Apps", self.open_signal_analyzer),
             ("Curve Fitter", "Apps", self.open_curve_fitter),

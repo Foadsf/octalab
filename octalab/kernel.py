@@ -99,6 +99,7 @@ class OctaveKernel:
         env["OCTALAB_PYTHON"] = sys.executable
         env["OCTALAB_SIM_CLI"] = str((PACKAGE_ROOT / "sim_cli.py").resolve())
         env["OCTALAB_OCTC_CLI"] = str((PACKAGE_ROOT / "octc_cli.py").resolve())
+        env["OCTALAB_MODELICA_CLI"] = str((PACKAGE_ROOT / "modelica_cli.py").resolve())
         env["PYTHONIOENCODING"] = "utf-8"
         # Isolate GNU Octave's own Qt/plugin runtime from Python's PyQt6 runtime
         env.pop("QT_PLUGIN_PATH", None)
@@ -108,6 +109,10 @@ class OctaveKernel:
         # Ensure Octave's bundled mingw64/bin is discoverable FIRST for Octave's child process
         oct_bin = str(self.install.cli_exe.parent)
         env["PATH"] = oct_bin + os.pathsep + env.get("PATH", "")
+        # conda's gnuplot looks for its PostScript files in the folder it was packaged in. In
+        # a finished executable that folder is gone, and every figure would be a blank picture.
+        for prologue in self.install.cli_exe.parent.parent.glob("share/gnuplot/*/PostScript/prologue.ps"):
+            env["GNUPLOT_PS_DIR"] = str(prologue.parent)
         return env
 
     def start(self, timeout: float = 60.0) -> None:

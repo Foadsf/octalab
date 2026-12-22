@@ -36,10 +36,16 @@ jobs:
           python -m pip install -e ".[dev,apps]" zstandard
       - name: Install verified octc binary into isolated OctaLab tools dir
         run: python launch_octalab.py --install-octc
+      - name: Install verified JModelica into isolated OctaLab tools dir
+        run: python launch_octalab.py --install-jmodelica
       - name: Run unit, kernel, Simulink (OctaLink), and octc tests
         run: |
           python launch_octalab.py --list
           xvfb-run -a python -m pytest -v tests/test_octalab.py
+      - name: Compile and simulate Modelica models with JModelica
+        env:
+          OCTALAB_REQUIRE_JMODELICA: "1"
+        run: xvfb-run -a python -m pytest -v -s tests/test_modelica.py
       - name: Validate packaging scripts and C SFX launcher syntax
         run: |
           python packaging/bundle.py version
@@ -64,6 +70,14 @@ jobs:
       - name: Run discovery, profile, GUI, OctaLink, and octc unit checks
         run: |
           python -m pytest -v tests/test_octalab.py -k "not live_kernel and not kernel_math and not compat_shims and not simulink_cli and not live_native"
+      - name: Install verified JModelica
+        run: python launch_octalab.py --install-jmodelica
+      # There is no GNU Octave on this runner. The release workflow simulates Modelica models
+      # on Windows with the bundled one.
+      - name: Run JModelica installer, editor and compiler checks
+        env:
+          OCTALAB_REQUIRE_JMODELICA: "1"
+        run: python -m pytest -v tests/test_modelica.py
 
   test-macos:
     name: Test (macOS arm64)
@@ -83,9 +97,16 @@ jobs:
           python3 -m pip install -e ".[dev,apps]" zstandard
       - name: Install verified octc binary
         run: python3 launch_octalab.py --install-octc
+      - name: Install verified JModelica
+        run: python3 launch_octalab.py --install-jmodelica
       - name: Run full test suite
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
           python3 launch_octalab.py --list
           python3 -m pytest -v tests/test_octalab.py
+      - name: Compile and simulate Modelica models with JModelica
+        env:
+          QT_QPA_PLATFORM: offscreen
+          OCTALAB_REQUIRE_JMODELICA: "1"
+        run: python3 -m pytest -v -s tests/test_modelica.py

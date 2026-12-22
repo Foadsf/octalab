@@ -36,6 +36,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from octalab import modelica_bridge
 from octalab.octc_bridge import (
     OCTC_COMPILERS,
     OCTC_OPT_LEVELS,
@@ -444,6 +445,98 @@ class _OctcWorker(QThread):
             self.finished_result.emit(("ok", self._fn()))
         except Exception as exc:
             self.finished_result.emit(("err", str(exc)))
+
+
+class JModelicaDialog(QDialog):
+    """Shows the JModelica compiler OctaLab uses, and installs the pinned release."""
+
+    installed = pyqtSignal()
+    _progress = pyqtSignal(int, int)
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("JModelica")
+        self.resize(560, 260)
+        self._worker: _OctcWorker | None = None
+        lay = QVBoxLayout(self)
+        asset = modelica_bridge.platform_asset()
+        intro = QLabel(
+            "JModelica compiles Modelica models (.mo) for the editor, <code>simmodelica</code> and the Modelica Model "
+            f"block. OctaLab installs release {modelica_bridge.JMODELICA_RELEASE} into its own tools folder: a download of "
+            f"{asset.megabytes} MB, checked against a fixed SHA-256. JModelica is free software under the GNU GPL."
+        )
+        intro.setWordWrap(True)
+        lay.addWidget(intro)
+        self.status_lbl = QLabel()
+        self.status_lbl.setWordWrap(True)
+        self.status_lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        lay.addWidget(self.status_lbl, 1)
+        self.bar = QProgressBar()
+        self.bar.hide()
+        lay.addWidget(self.bar)
+        row = QHBoxLayout()
+        self.btn_install = QPushButton()
+        self.btn_install.clicked.connect(lambda: self.install())
+        self.btn_file = QPushButton("Install from File...")
+        self.btn_file.setToolTip("Install the same release from a wheel file downloaded before")
+        self.btn_file.clicked.connect(self._install_from_file)
+        self.btn_close = QPushButton("Close")
+        self.btn_close.clicked.connect(self.reject)
+        for button in (self.btn_install, self.btn_file):
+            row.addWidget(button)
+        row.addStretch()
+        row.addWidget(self.btn_close)
+        lay.addLayout(row)
+        self._progress.connect(self._show_progress)
+        self.refresh()
+
+    def refresh(self) -> None:
+        state = modelica_bridge.status()
+        self.status_lbl.setText(("JModelica " if state["installed"] else "") + state["text"])
+        self.btn_install.setText("Install Again" if state["installed"] else "Download and Install")
+
+    def _install_from_file(self) -> None:
+        name = modelica_bridge.platform_asset().name
+        path, _ = QFileDialog.getOpenFileName(self, f"Select {name}", name, "Python wheel (*.whl)")
+        if path:
+            self.install(path)
+
+    def install(self, wheel: str | None = None) -> None:
+        if self._worker is not None:
+            return
+        for button in (self.btn_install, self.btn_file, self.btn_close):
+            button.setEnabled(False)
+        self.bar.setRange(0, 0)
+        self.bar.show()
+        self.status_lbl.setText("Installing..." if wheel else "Downloading...")
+        self._worker = _OctcWorker(
+            lambda: modelica_bridge.install_jmodelica_release(wheel, self._progress.emit), self)
+        self._worker.finished_result.connect(self._finished)
+        self._worker.start()
+
+    def _show_progress(self, done: int, total: int) -> None:
+        if done < total:
+            self.bar.setRange(0, 100)
+            self.bar.setValue(int(100 * done / total))
+        else:
+            self.bar.setRange(0, 0)
+            self.status_lbl.setText("Checking and unpacking...")
+
+    def _finished(self, pair: tuple[str, Any]) -> None:
+        self._worker.wait()
+        self._worker = None
+        self.bar.hide()
+        for button in (self.btn_install, self.btn_file, self.btn_close):
+            button.setEnabled(True)
+        self.refresh()
+        if pair[0] == "ok":
+            self.installed.emit()
+        else:
+            self.status_lbl.setText(f"JModelica was not installed: {pair[1]}")
+
+    def reject(self) -> None:
+        if self._worker is None:  # an installation is not left half done
+            super().reject()
 
 
 class OctcCompilerDialog(QDialog):
@@ -873,6 +966,20 @@ _DOC_ENTRIES: list[dict[str, str]] = [
         "syntax": "info = slbuild(modelName)",
         "summary": "Embedded Coder C99 code generation: exports standalone portable ANSI C99 `.h` and `.c` runtime files from an OctaLink/Simulink model.",
         "example": "slbuild('mwe_dc_motor');",
+    },
+    {
+        "category": "Simulink & Modeling",
+        "name": "simmodelica",
+        "syntax": "out = simmodelica('Model.mo', 'Library.Class', 'StopTime', 5, 'Parameters', struct('k', 2), 'Inputs', struct('u', 1))",
+        "summary": "Compile a Modelica model with JModelica and simulate it. Returns a struct like that of `sim` with `out.tout`, `out.yout`, `out.signals` and the Modelica names in `out.names`. `jmodelica install` installs the compiler.",
+        "example": "out = simmodelica('BouncingBall', 'StopTime', 2);\nfigure('Name', 'Bouncing Ball'); plot(out.tout, out.signals.h); grid on; ylabel('Height (m)');",
+    },
+    {
+        "category": "Simulink & Modeling",
+        "name": "compilemodelica",
+        "syntax": "compilemodelica('Model.mo', 'Library.Class', 'Output', 'model.fmu')",
+        "summary": "Compile a Modelica model to an FMI 2.0 model-exchange FMU and show its inputs, outputs and parameters.",
+        "example": "compilemodelica('DCMotor');",
     },
     {
         "category": "Compiler & Coder",

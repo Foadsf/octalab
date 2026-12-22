@@ -534,6 +534,11 @@ _SVG_ICONS: dict[str, str] = {
       <rect x="8" y="14.5" width="8" height="6" rx="1.2" fill="#77AC30" stroke="#4F741D"/>
       <path d="M10 6.5h4M18 9.5v8h-2M6 9.5v8h2" stroke="#1F2933" stroke-width="1.6"/>
     </svg>""",
+    "modelica": """<svg viewBox="0 0 24 24" fill="none" stroke-width="1.6">
+      <rect x="4.5" y="4" width="15" height="16" rx="2" fill="#F3E5F5" stroke="#6A1B9A"/>
+      <path d="M8 16V8.5l4 4.5 4-4.5V16" stroke="#6A1B9A" stroke-linejoin="round" stroke-linecap="round"/>
+      <path d="M1.5 12h3M19.5 12h3" stroke="#1F2933"/>
+    </svg>""",
     "run": """<svg viewBox="0 0 24 24"><polygon points="6,4 20,12 6,20" fill="#2E9E44" stroke="#1E6F2E" stroke-width="1.2"/></svg>""",
     "run_section": """<svg viewBox="0 0 24 24" fill="none">
       <rect x="3" y="4" width="18" height="16" rx="2" fill="#FFF9C4" stroke="#D4A017" stroke-width="1.4"/>

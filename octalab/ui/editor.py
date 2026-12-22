@@ -143,6 +143,73 @@ class MatlabHighlighter(QSyntaxHighlighter):
                 break
 
 
+MODELICA_KEYWORDS = {
+    "algorithm", "and", "annotation", "assert", "block", "break", "class", "connect", "connector", "constant",
+    "constrainedby", "der", "discrete", "each", "else", "elseif", "elsewhen", "encapsulated", "end", "enumeration",
+    "equation", "expandable", "extends", "external", "false", "final", "flow", "for", "function", "if", "import",
+    "impure", "in", "initial", "inner", "input", "loop", "model", "not", "operator", "or", "outer", "output",
+    "package", "parameter", "partial", "protected", "public", "pure", "record", "redeclare", "replaceable",
+    "return", "stream", "then", "true", "type", "when", "while", "within",
+}
+
+MODELICA_BUILTINS = {
+    "Real", "Integer", "Boolean", "String", "time", "abs", "sign", "sqrt", "sin", "cos", "tan", "asin", "acos", "atan",
+    "atan2", "sinh", "cosh", "tanh", "exp", "log", "log10", "div", "mod", "rem", "ceil", "floor", "integer", "pre",
+    "edge", "change", "sample", "reinit", "delay", "noEvent", "smooth", "homotopy", "semiLinear", "terminate",
+    "terminal", "size", "zeros", "ones", "fill", "sum", "product", "min", "max", "transpose", "cardinality",
+}
+
+
+class ModelicaHighlighter(MatlabHighlighter):
+    """Modelica: // and /* */ comments, strings and 'quoted names', keywords, types and built-in operators."""
+
+    _token = re.compile(
+        r"""//.*|/\*|"(?:\\.|[^"\\])*("?)|'(?:\\.|[^'\\])*'|\b\d+(?:\.\d*)?(?:[eE][+-]?\d+)?|[A-Za-z_]\w*"""
+    )
+    _IN_COMMENT, _IN_STRING = 1, 2
+
+    def highlightBlock(self, text: str) -> None:
+        self.setCurrentBlockState(0)
+        pos = 0
+        if self.previousBlockState() == self._IN_COMMENT:
+            pos = self._comment(text, 0, 0)
+        elif self.previousBlockState() == self._IN_STRING:
+            pos = self._string(text, 0, re.match(r'(?:\\.|[^"\\])*("?)', text))
+        while pos < len(text):
+            m = self._token.search(text, pos)
+            if m is None:
+                return
+            word, start, pos = m.group(), m.start(), m.end()
+            if word == "/*":
+                pos = self._comment(text, start, pos)
+            elif word.startswith("//"):
+                self.setFormat(start, pos - start, self.fmt_comment)
+            elif word.startswith('"'):
+                pos = self._string(text, start, m)
+            elif word[0].isdigit():
+                self.setFormat(start, pos - start, self.fmt_number)
+            elif word in MODELICA_KEYWORDS:
+                self.setFormat(start, pos - start, self.fmt_keyword)
+            elif word in MODELICA_BUILTINS:
+                self.setFormat(start, pos - start, self.fmt_builtin)
+
+    def _comment(self, text: str, start: int, search_from: int) -> int:
+        end = text.find("*/", search_from)
+        if end < 0:
+            self.setCurrentBlockState(self._IN_COMMENT)
+            end = len(text)
+        else:
+            end += 2
+        self.setFormat(start, end - start, self.fmt_comment)
+        return end
+
+    def _string(self, text: str, start: int, match: re.Match[str]) -> int:
+        if not match.group(1):  # no closing quote: Modelica strings may span lines
+            self.setCurrentBlockState(self._IN_STRING)
+        self.setFormat(start, match.end() - start, self.fmt_string)
+        return match.end()
+
+
 class _LineNumberGutter(QWidget):
     def __init__(self, editor: "MatlabCodeEditor") -> None:
         super().__init__(editor)
@@ -168,6 +235,7 @@ class MatlabCodeEditor(QPlainTextEdit):
     run_section_requested = pyqtSignal(str)
     breakpoints_changed = pyqtSignal(object, set)
     modified_changed = pyqtSignal(bool)
+    comment_mark = "%"
 
     def __init__(self, file_path: Path | None = None, dark: bool = False, parent=None) -> None:
         super().__init__(parent)
@@ -181,7 +249,7 @@ class MatlabCodeEditor(QPlainTextEdit):
         self.setTabStopDistance(self.fontMetrics().horizontalAdvance(" ") * 4)
         self.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
 
-        self.highlighter = MatlabHighlighter(self.document(), dark=dark)
+        self.highlighter = self._make_highlighter(dark)
         self._gutter = _LineNumberGutter(self)
 
         self.blockCountChanged.connect(self._update_gutter_width)
@@ -194,6 +262,9 @@ class MatlabCodeEditor(QPlainTextEdit):
         self.textChanged.connect(self._run_code_analyzer)
         self.apply_theme(dark)
         self._run_code_analyzer()
+
+    def _make_highlighter(self, dark: bool) -> MatlabHighlighter:
+        return MatlabHighlighter(self.document(), dark=dark)
 
     def _build_code_analyzer_badge(self) -> None:
         self._analyzer_btn = QPushButton("✓", self)
@@ -419,13 +490,13 @@ class MatlabCodeEditor(QPlainTextEdit):
             c = QTextCursor(blk)
             txt = blk.text()
             if uncomment:
-                m = re.match(r"^(\s*)%\s?", txt)
+                m = re.match(rf"^(\s*){self.comment_mark}\s?", txt)
                 if m:
                     c.movePosition(QTextCursor.MoveOperation.Right, QTextCursor.MoveMode.MoveAnchor, len(m.group(1)))
                     c.movePosition(QTextCursor.MoveOperation.Right, QTextCursor.MoveMode.KeepAnchor, len(m.group(0)) - len(m.group(1)))
                     c.removeSelectedText()
             else:
-                c.insertText("% ")
+                c.insertText(f"{self.comment_mark} ")
         cur.endEditBlock()
 
     def goto_line(self, line_no: int) -> None:
@@ -454,6 +525,31 @@ class MatlabCodeEditor(QPlainTextEdit):
             self.insertPlainText("    ")
             return
         super().keyPressEvent(event)
+
+
+class ModelicaCodeEditor(MatlabCodeEditor):
+    """Editor tab for a Modelica model (.mo). F5 compiles and simulates it; there are no breakpoints or sections."""
+
+    comment_mark = "//"
+
+    def _make_highlighter(self, dark: bool) -> MatlabHighlighter:
+        return ModelicaHighlighter(self.document(), dark=dark)
+
+    def _build_code_analyzer_badge(self) -> None:
+        super()._build_code_analyzer_badge()
+        self._analyzer_btn.hide()  # it knows MATLAB code only; the Modelica compiler reports the errors
+
+    def analyze_code(self) -> list[tuple[int, str]]:
+        return []
+
+    def toggle_breakpoint(self, line: int) -> None:
+        pass
+
+    def current_section_range(self) -> tuple[int, int]:
+        return (0, max(0, self.blockCount() - 1))
+
+    def current_section_code(self) -> str:
+        return self.toPlainText()
 
 
 class _LiveCellWidget(QFrame):

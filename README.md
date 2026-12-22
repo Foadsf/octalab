@@ -38,6 +38,22 @@ Applying the zero-fork, isolated-profile philosophy of [FreeCAD NX-Style](https:
     codegen prog.m -o prog.c -report  % standalone portable C11 + open in Editor
     octc doctor                       % inspect C toolchains
     ```
+- **Modelica models via [JModelica](https://github.com/JModelica/JModelica)**:
+  - Run `python launch_octalab.py --install-jmodelica` (or type `jmodelica install`, or click **Apps → JModelica**) to install the pinned release 2.15.0-rc1 into `%LOCALAPPDATA%\OctaLab\tools\jmodelica\`. The download is checked against a SHA-256 in the source code before it is unpacked. `--install-jmodelica FILE.whl` installs from a file for computers without internet access. An existing installation can be chosen with `--jmodelica DIR` or `OCTALAB_JMODELICA`.
+  - Open a `.mo` file in the **Editor** (highlighting, `F5` compiles, simulates and plots), use the context menu of the **Current Folder**, or the Command Window:
+    ```matlab
+    out = simmodelica('Motor.mo', 'StopTime', 5, 'Parameters', struct('R', 2), 'Inputs', struct('v', 12));
+    plot(out.tout, out.signals.w);          % out has the fields of sim(), plus out.names
+    out = simmodelica('Modelica.Blocks.Continuous.FirstOrder', 'Inputs', struct('u', 'sin(2*t)'));
+    compilemodelica('Motor.mo')             % writes Motor.fmu, lists inputs, outputs and parameters
+    ```
+  - A Modelica model or an FMU is also a **block** in Simulink diagrams, simulated together with the rest of the diagram in both engines. **Add to Simulink** puts one there, and `sim`, `open_system`, `get_param` and `set_param` work with it:
+    ```matlab
+    add_block('Modelica Model', 'loop/Motor', 'ModelFile', 'Motor.mo', 'R', '2');
+    add_line('loop', 'Motor/w', 'Scope/1');   % ports by name or number
+    set_param('loop/Motor', 'R', '3');
+    ```
+  - Compiling needs a C compiler: JModelica brings one on Windows; on Linux install `gcc`, `g++` and `make`, on macOS run `xcode-select --install`. FMI 2.0 model exchange only; `slbuild` and `linmod` refuse diagrams with a Modelica block. OctaLink's [Modelica page](https://github.com/Foadsf/octalink/blob/main/docs/MODELICA.md) has the details and limits.
 - **Seamless Embedded Simulink (OctaLink) + CLI Bridge**:
   - Open embedded OctaLink from the **Simulink** button or by typing `simulink` or `open_system('mwe_dc_motor')` in the Command Window.
   - Run block diagrams programmatically from Octave scripts and the Command Window:
@@ -63,6 +79,8 @@ Tagging `v<version>` triggers [`.github/workflows/release.yml`](.github/workflow
 | macOS Apple Silicon | `OctaLab-<ver>-macos-arm64` | Single ad-hoc signed Mach-O (`__DATA,__octalab_sfx`) carrying relocatable GNU Octave + Python 3.12 + PyQt6 + OctaLab + OctaLink + native `octc-macos-arm64` |
 | macOS Intel | `OctaLab-<ver>-macos-x86_64` | Single ad-hoc signed Mach-O (`__DATA,__octalab_sfx`) carrying relocatable GNU Octave + Python 3.12 + PyQt6 + OctaLab + OctaLink + native `octc-macos-x64` |
 
+**JModelica is fetched on demand, not bundled.** Its licence (GPL-3.0) would allow bundling. The reasons are size and use: it adds a download of 56 MB (macOS) to 193 MB (Windows) to executables of 511 to 698 MB, and on Windows 618 MB to what the first start unpacks, for everyone, while only Modelica users need it. On Linux and macOS a bundled copy would still not work on its own, because compiling a model needs the system's C compiler. Every platform installs it with one command, `OctaLab-<ver>-... --install-jmodelica`, and the release workflow runs exactly that with each executable and then compiles and simulates a model in both engines.
+
 ## Quick Start (From Source)
 
 ```bash
@@ -81,6 +99,7 @@ python launch_octalab.py --octave /path/to/oct   # target a specific GNU Octave 
 python launch_octalab.py --model mwe_dc_motor    # open directly into an OctaLink Simulink model
 python launch_octalab.py --theme dark            # launch with MATLAB R2025a-style Dark theme
 python launch_octalab.py --eval "disp(magic(3))" # headless execution in the isolated Octave kernel
+python launch_octalab.py --install-jmodelica    # install the JModelica compiler for Modelica models
 python launch_octalab.py --reset-profile         # wipe and recreate the private OctaLab profile
 python launch_octalab.py --smoke-test smoke_out  # run full end-to-end self-test & capture screenshots
 ```
