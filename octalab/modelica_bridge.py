@@ -142,11 +142,29 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _tls_context():
+    """The usual certificate checks, also in the release executables.
+
+    Their Python looks for the CA certificates where it was built, which is not where it
+    is unpacked. Then use the certificates that come with it, or those of the system.
+    """
+    import ssl
+
+    context = ssl.create_default_context()
+    if not context.cert_store_stats()["x509_ca"]:
+        for bundle in (Path(sys.prefix) / "ssl" / "cacert.pem", Path("/etc/ssl/certs/ca-certificates.crt"),
+                       Path("/etc/pki/tls/certs/ca-bundle.crt"), Path("/etc/ssl/cert.pem")):
+            if bundle.is_file():
+                context.load_verify_locations(cafile=str(bundle))
+                break
+    return context
+
+
 def _download(url: str, dest: Path, progress_cb: Callable[[int, int], None] | None) -> None:
     import urllib.request  # slow to import, and only needed here
 
     request = urllib.request.Request(url, headers={"User-Agent": "OctaLab-jmodelica-installer/0.1"})
-    with urllib.request.urlopen(request, timeout=60.0) as response, open(dest, "wb") as out:
+    with urllib.request.urlopen(request, timeout=60.0, context=_tls_context()) as response, open(dest, "wb") as out:
         total, done = int(response.headers.get("Content-Length") or 0), 0
         for chunk in iter(lambda: response.read(1 << 18), b""):
             out.write(chunk)

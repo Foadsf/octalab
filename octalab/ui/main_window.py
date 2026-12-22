@@ -778,10 +778,9 @@ class OctaLabMainWindow(QMainWindow):
             existing = self._figure_tabs.get(h)
             if existing is not None and self.center_tabs.indexOf(existing) >= 0:
                 # Every command captures all open figures: only one that changed comes to the front.
-                old = Path(existing._png_path)
-                same = old.is_file() and old.read_bytes() == Path(png).read_bytes()
+                before = existing._orig_pix.toImage()
                 existing.update_figure(title, png, fig_meta=fig)
-                if not same:
+                if existing._orig_pix.toImage() != before:
                     self.center_tabs.setCurrentWidget(existing)
             else:
                 viewer = FigureViewerWidget(h, title, png, fig_meta=fig)

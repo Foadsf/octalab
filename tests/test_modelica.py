@@ -116,6 +116,17 @@ def test_download_verify_install_and_replace(private_tools: Path, tmp_path: Path
     assert [p.name for p in private_tools.parent.iterdir()] == ["jmodelica"]
 
 
+def test_download_checks_certificates_where_python_was_moved(monkeypatch):
+    """The Python of the release executables does not find the CA certificates it was built with."""
+    import ssl
+
+    monkeypatch.setenv("SSL_CERT_FILE", "/nowhere/cert.pem")
+    monkeypatch.setenv("SSL_CERT_DIR", "/nowhere/certs")
+    context = bridge._tls_context()
+    assert context.cert_store_stats()["x509_ca"] > 0
+    assert context.verify_mode == ssl.CERT_REQUIRED and context.check_hostname
+
+
 def test_unsafe_or_wrong_wheel_is_refused(private_tools: Path, tmp_path: Path, monkeypatch):
     for name in ("../../outside.txt", "/outside.txt"):
         asset = _fake_wheel(tmp_path / "bad.whl", "1.0", name)
@@ -280,10 +291,13 @@ def test_figure_with_a_legend_and_a_single_point(window, qapp):
 
     # A command that leaves the figure alone does not bring its tab to the front.
     figure = next(iter(window._figure_tabs.values()))
-    before = figure._png_path
+    before, picture = figure._png_path, figure._orig_pix.toImage()
     window.center_tabs.setCurrentIndex(0)
     window.run_command("figure_unchanged = 1;", echo=False)
     assert _wait(qapp, lambda: figure._png_path != before, 120)
+    now = figure._orig_pix.toImage()
+    changed = [(x, y) for x in range(now.width()) for y in range(now.height()) if now.pixel(x, y) != picture.pixel(x, y)]
+    assert not changed, f"{len(changed)} pixels changed: {changed[:3]} ... {changed[-3:]}"
     assert window.center_tabs.currentWidget() is not figure
     before = figure._png_path
     window.run_command("title('changed');", echo=False)
