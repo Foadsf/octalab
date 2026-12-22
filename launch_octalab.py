@@ -250,6 +250,19 @@ def _cmd_headless_check(install) -> int:
     return 0 if ok else 1
 
 
+def _picture_is_drawn(path: Path) -> bool:
+    """Whether a captured figure shows something: a failed plot leaves a valid, white picture."""
+    from PyQt6.QtGui import QImage
+
+    image = QImage(str(path)).convertToFormat(QImage.Format.Format_Grayscale8)
+    if image.isNull():
+        return False
+    data, stride = image.constBits().asstring(image.sizeInBytes()), image.bytesPerLine()
+    pixels = b"".join(data[row * stride:row * stride + image.width()] for row in range(image.height()))  # no padding
+    dark = sum(pixels.count(level) for level in range(128))
+    return dark > len(pixels) // 1000
+
+
 def _cmd_smoke_test(outdir: Path, install) -> int:
     outdir = outdir.resolve()
     outdir.mkdir(parents=True, exist_ok=True)
@@ -271,9 +284,9 @@ def _cmd_smoke_test(outdir: Path, install) -> int:
                 "c = clip([-2, 0.5, 5], 0, 1); disp(c);"
             )
             fig_png = r2.figures[0]["png_path"] if r2.figures else ""
-            fig_ok = bool(fig_png and Path(fig_png).is_file() and Path(fig_png).stat().st_size > 1000)
-            if fig_ok:
+            if fig_png and Path(fig_png).is_file():
                 (outdir / "smoke_figure.png").write_bytes(Path(fig_png).read_bytes())
+            fig_ok = bool(fig_png) and _picture_is_drawn(Path(fig_png))
             report["checks"]["compat_shims_and_figures"] = {"ok": r2.ok and fig_ok, "figures": len(r2.figures)}
 
             # 3. Simulink (OctaLink) sim() + get_param() bridge

@@ -4,10 +4,12 @@
 from __future__ import annotations
 
 import shutil
+import types
 from pathlib import Path
 
 import pytest
 
+import launch_octalab
 from octalab.discovery import discover_octaves, find_octalink_dir, version_from_output
 from octalab.kernel import OctaveKernel
 from octalab.profile import ensure_profile
@@ -92,6 +94,29 @@ def test_matlab_compat_shims_and_offscreen_figure_capture(live_kernel: OctaveKer
     assert len(r.figures) >= 1
     png = Path(r.figures[0]["png_path"])
     assert png.is_file() and png.stat().st_size > 2000
+    assert launch_octalab._picture_is_drawn(png)
+
+
+def test_blank_picture_is_not_taken_for_a_figure(tmp_path: Path):
+    from PyQt6.QtGui import QImage
+
+    blank = QImage(875, 656, QImage.Format.Format_RGB32)
+    blank.fill(0xFFFFFFFF)
+    assert blank.save(str(tmp_path / "blank.png"))
+    assert not launch_octalab._picture_is_drawn(tmp_path / "blank.png")
+    assert not launch_octalab._picture_is_drawn(tmp_path / "missing.png")
+
+
+def test_gnuplot_finds_its_files_in_a_moved_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.delenv("GNUPLOT_PS_DIR", raising=False)
+    prof = ensure_profile("moved", custom_root=tmp_path / "profile", reset=True)
+    install = types.SimpleNamespace(cli_exe=tmp_path / "env" / "bin" / "octave-cli")
+    kernel = OctaveKernel(install=install, profile=prof)
+    assert "GNUPLOT_PS_DIR" not in kernel._build_env()
+    files = tmp_path / "env" / "share" / "gnuplot" / "6.0" / "PostScript"
+    files.mkdir(parents=True)
+    (files / "prologue.ps").touch()
+    assert kernel._build_env()["GNUPLOT_PS_DIR"] == str(files)
 
 
 def test_simulink_cli_sim_get_and_set_param(live_kernel: OctaveKernel, tmp_path: Path):
