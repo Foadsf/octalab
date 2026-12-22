@@ -54,9 +54,10 @@ class QtOctaveBridge(QObject):
         code: str,
         *,
         echo: bool = False,
+        background: bool = False,
         callback: Callable[[ExecutionResult], None] | None = None,
     ) -> None:
-        self._jobs.put(("exec", (code, echo, callback)))
+        self._jobs.put(("exec", (code, background, callback)))
 
     def fetch_variable_async(self, name: str) -> None:
         self._jobs.put(("var", name))
@@ -102,7 +103,7 @@ class QtOctaveBridge(QObject):
                     finally:
                         self.busy_changed.emit(False)
                 elif kind == "exec":
-                    code, _echo, cb = payload
+                    code, background, cb = payload
                     self.busy_changed.emit(True)
                     try:
                         res = self.kernel.execute(code)
@@ -110,7 +111,7 @@ class QtOctaveBridge(QObject):
                         if res.workspace is not None:
                             self.workspace_updated.emit(res.workspace)
                         if res.figures:
-                            self.figures_updated.emit(res.figures)
+                            self.figures_updated.emit([{**f, "background": background} for f in res.figures])
                         self.command_finished.emit(res)
                         if cb:
                             cb(res)

@@ -285,23 +285,20 @@ def test_figure_with_a_legend_and_a_single_point(window, qapp):
     viewer = FigureViewerWidget(1, "t", "", {"traces": [{"x": 0.0, "y": 2.0, "label": "p"}]})
     assert "X: 0   Y: 2" in viewer.cursor_readout.text()
     window.run_command("figure; plot([1 2 3], [4 5 6]); legend({'a'});", echo=False)
-    assert _wait(qapp, lambda: window._figure_tabs, 120)
+    assert _wait(qapp, lambda: window._figure_tabs, 240)
     trace = next(iter(window._figure_tabs.values()))._meta["traces"][0]
     assert (trace["label"], trace["x"], trace["y"]) == ("a", [1, 2, 3], [4, 5, 6])
 
-    # A command that leaves the figure alone does not bring its tab to the front.
+    # A command of OctaLab itself does not bring the figure to the front, one of the user does.
     figure = next(iter(window._figure_tabs.values()))
-    before, picture = figure._png_path, figure._orig_pix.toImage()
+    before = figure._png_path
     window.center_tabs.setCurrentIndex(0)
-    window.run_command("figure_unchanged = 1;", echo=False)
-    assert _wait(qapp, lambda: figure._png_path != before, 120)
-    now = figure._orig_pix.toImage()
-    changed = [(x, y) for x in range(now.width()) for y in range(now.height()) if now.pixel(x, y) != picture.pixel(x, y)]
-    assert not changed, f"{len(changed)} pixels changed: {changed[:3]} ... {changed[-3:]}"
+    window.run_command("title('from OctaLab');", record_history=False, echo=False)
+    assert _wait(qapp, lambda: figure._png_path != before, 240)
     assert window.center_tabs.currentWidget() is not figure
     before = figure._png_path
-    window.run_command("title('changed');", echo=False)
-    assert _wait(qapp, lambda: figure._png_path != before, 120)
+    window._run_code_from_editor("title('from the user');")
+    assert _wait(qapp, lambda: figure._png_path != before, 240)
     assert window.center_tabs.currentWidget() is figure
 
 

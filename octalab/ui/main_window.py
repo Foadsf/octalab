@@ -697,7 +697,9 @@ class OctaLabMainWindow(QMainWindow):
             self.history_panel.record(code)
         if echo:
             self.command_window.append_command(code)
-        self.bridge.execute_async(code)
+        # Without a place in the history it is a command of OctaLab itself, such as pulling
+        # the results of a diagram into the workspace.
+        self.bridge.execute_async(code, background=not record_history)
 
     def interrupt_octave(self) -> None:
         self.bridge.interrupt()
@@ -777,10 +779,11 @@ class OctaLabMainWindow(QMainWindow):
                 continue
             existing = self._figure_tabs.get(h)
             if existing is not None and self.center_tabs.indexOf(existing) >= 0:
-                # Every command captures all open figures: only one that changed comes to the front.
+                # Every command captures all open figures. One comes to the front when the user's
+                # own command changed it, not when OctaLab itself ran something.
                 before = existing._orig_pix.toImage()
                 existing.update_figure(title, png, fig_meta=fig)
-                if existing._orig_pix.toImage() != before:
+                if not fig.get("background") and existing._orig_pix.toImage() != before:
                     self.center_tabs.setCurrentWidget(existing)
             else:
                 viewer = FigureViewerWidget(h, title, png, fig_meta=fig)

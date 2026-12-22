@@ -133,7 +133,18 @@ function print_with_gnuplot (fh, png_path)
       graphics_toolkit (default);
       set (h, 'tag', 'legend');
     endfor
-    print (fh, png_path, '-dpng', '-r150');
+    for attempt = 1:8
+      try
+        print (fh, png_path, '-dpng', '-r150');
+        break;
+      catch err
+        % On Windows Octave waits only briefly for gnuplot to list its terminals.
+        % On a busy computer gnuplot starts later than that; then ask again.
+        if (attempt == 8 || isempty (strfind (err.message, 'is not available')))
+          rethrow (err);
+        endif
+      end_try_catch
+    endfor
   unwind_protect_cleanup
     graphics_toolkit (default);
     delete (copies(ishghandle (copies)));
