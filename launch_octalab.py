@@ -7,6 +7,7 @@ Directly mirrors freecad-nxstyle's zero-fork launcher architecture:
 - Creates an isolated private profile under %LOCALAPPDATA%/OctaLab/profile-<ver>
   (or ~/.local/share/octalab/profile-<ver> on Linux, ~/Library/Application Support/OctaLab on macOS)
 - Embeds unmodified vendor/octalink for Simulink-style block diagram modeling
+- Installs JModelica for Modelica models on request (--install-jmodelica)
 - Supports --list, --octave PATH, --reset-profile, --eval CODE, --smoke-test OUTDIR
 
 Usage:
@@ -16,6 +17,7 @@ Usage:
     python launch_octalab.py --reset-profile
     python launch_octalab.py --eval "disp(magic(3))"
     python launch_octalab.py --model mwe_dc_motor
+    python launch_octalab.py --install-jmodelica
     python launch_octalab.py --smoke-test smoke_out
 """
 
@@ -42,7 +44,7 @@ def _configure_pyqt6_plugins() -> None:
 
 _configure_pyqt6_plugins()
 
-from octalab import __version__
+from octalab import __version__, modelica_bridge
 from octalab.discovery import discover_octaves, find_octalink_dir, find_octc_dir
 from octalab.kernel import OctaveKernel
 from octalab.octc_bridge import discover_octc, install_octc_release
@@ -54,7 +56,7 @@ def _build_parser() -> argparse.ArgumentParser:
         prog="launch_octalab.py",
         description="Run unmodified GNU Octave + OctaLink inside a MATLAB & Simulink-style IDE.",
     )
-    p.add_argument("files", nargs="*", help="Scripts (.m), Live Scripts (.omlx), or Simulink models (.json) to open.")
+    p.add_argument("files", nargs="*", help="Scripts (.m), Live Scripts (.omlx), Modelica (.mo), or Simulink models (.json) to open.")
     p.add_argument("--list", action="store_true", help="List discovered GNU Octave installations and OctaLink status.")
     p.add_argument("--octave", metavar="PATH", help="Explicit path to octave-cli / octave executable.")
     p.add_argument("--octc", metavar="PATH", help="Explicit path to octc AOT compiler binary.")
@@ -62,6 +64,15 @@ def _build_parser() -> argparse.ArgumentParser:
         "--install-octc",
         action="store_true",
         help="Download and SHA-256-verify the official Foadsf/octc release binary into OctaLab's isolated tools dir.",
+    )
+    p.add_argument("--jmodelica", metavar="DIR", help="Explicit path to an unpacked JModelica bundle or wheel.")
+    p.add_argument(
+        "--install-jmodelica",
+        nargs="?",
+        const="",
+        metavar="WHEEL",
+        help=f"Download and SHA-256-verify JModelica {modelica_bridge.JMODELICA_RELEASE} into OctaLab's isolated tools dir, "
+        "or install it from a wheel file downloaded before.",
     )
     p.add_argument("--profile-dir", metavar="DIR", help="Override private profile directory.")
     p.add_argument("--reset-profile", action="store_true", help="Wipe and recreate the private OctaLab profile.")
@@ -99,6 +110,13 @@ def _cmd_list(explicit: str | None, explicit_octc: str | None = None) -> int:
         print(f"octc binary:        {oc_bin.version} ({oc_bin.source}): {oc_bin.exe}")
     else:
         print("octc binary:        not installed (run: python launch_octalab.py --install-octc)")
+    jm = modelica_bridge.status()
+    if jm["installed"]:
+        print(f"JModelica:          {jm['text']}")
+    elif any(os.environ.get(v) for v in ("OCTALAB_JMODELICA", "OCTALINK_JMODELICA", "JMODELICA_HOME")):
+        print(f"JModelica:          {jm['text']}")
+    else:
+        print("JModelica:          not installed (run: python launch_octalab.py --install-jmodelica)")
     return 0 if installs else 1
 
 
@@ -116,10 +134,55 @@ def _cmd_eval(code: str, install, profile) -> int:
         kernel.stop()
 
 
+def _cmd_install_jmodelica(wheel: str) -> int:
+    asset = modelica_bridge.platform_asset()
+    print(f"Installing JModelica {modelica_bridge.JMODELICA_RELEASE} into OctaLab isolated tools dir "
+          f"({'from ' + wheel if wheel else f'downloading {asset.megabytes} MB'}, SHA-256 verified)...", flush=True)
+    shown = [0]
+
+    def progress(done: int, total: int) -> None:
+        percent = 100 * done // total if total else 0
+        if percent >= shown[0] + 10:
+            shown[0] = percent - percent % 10
+            print(f"  {shown[0]} %", flush=True)
+
+    try:
+        result = modelica_bridge.install_jmodelica_release(wheel or None, progress)
+    except (OSError, RuntimeError) as exc:
+        print(f"ERROR: JModelica was not installed: {exc}", file=sys.stderr)
+        return 1
+    print(f"Installed JModelica {result['text']}")
+    return 0
+
+
+# The same model in both engines, against its exact solution w(t) of the shaft speed.
+_MODELICA_CHECK = (
+    "p = {'Inputs', struct('v', 1), 'StopTime', 1, 'FixedStep', 0.01}; "
+    "a = simmodelica('DCMotor', p{:}); b = simmodelica('DCMotor', p{:}, 'Backend', 'octave'); "
+    "A = [-2 -0.2; 10 -10]; s = zeros(numel(a.tout), 2); "
+    "for k = 1:numel(a.tout), s(k,:) = (A\\((expm(A*a.tout(k)) - eye(2))*[2; 0])).'; end; "
+    "e = [norm(a.signals.w - s(:,2), Inf), norm(b.signals.w - s(:,2), Inf), norm(a.signals.i - s(:,1), Inf)]; "
+    "printf('modelica_error=%g %s\\n', max(e), {'BAD','OK'}{1 + (max(e) < 1e-8)});"
+)
+
+
+def _check_modelica(kernel) -> dict:
+    """Compile and simulate a real model when JModelica is installed; otherwise say that it is not."""
+    state = modelica_bridge.status()
+    if not state["installed"]:
+        return {"ok": True, "installed": False}
+    if state["problem"]:
+        return {"ok": True, "installed": True, "skipped": state["problem"]}
+    res = kernel.execute(_MODELICA_CHECK)
+    return {"ok": bool(res.ok and " OK" in res.output), "installed": True, "version": state["version"],
+            "output": (res.output or res.error).strip()[:400]}
+
+
 def _cmd_headless_check(install) -> int:
     """Fast headless self-check used by CI & release artifact verification."""
     checks: dict = {}
     errors: dict = {}
+    notes: dict = {}
     with tempfile.TemporaryDirectory(prefix="octalab-hc-") as td:
         prof = ensure_profile(install.profile_tag, custom_root=Path(td) / "profile", reset=True)
         kernel = OctaveKernel(install=install, profile=prof, embed_figures=False)
@@ -152,11 +215,21 @@ def _cmd_headless_check(install) -> int:
             else:
                 checks["octc_codegen"] = False
                 errors["octc_codegen"] = "octc binary not discovered"
+
+            modelica = _check_modelica(kernel)
+            checks["modelica"] = modelica["ok"]
+            if not modelica["installed"] or "skipped" in modelica:
+                notes["modelica"] = modelica.get("skipped", "JModelica is not installed; --install-jmodelica installs it.")
+            elif modelica["ok"]:
+                notes["modelica"] = f"JModelica {modelica['version']}: {modelica['output']}"
+            else:
+                errors["modelica"] = modelica["output"]
         except Exception as exc:
             errors["kernel_start"] = str(exc)
             checks.setdefault("octave_and_shims", False)
             checks.setdefault("octalink_sim", False)
             checks.setdefault("octc_codegen", False)
+            checks.setdefault("modelica", False)
         finally:
             kernel.stop()
 
@@ -171,6 +244,8 @@ def _cmd_headless_check(install) -> int:
     payload = {"version": __version__, "octave": install.version_str, "checks": checks, "all_ok": ok}
     if errors:
         payload["errors"] = errors
+    if notes:
+        payload["notes"] = notes
     print(json.dumps(payload, indent=2))
     return 0 if ok else 1
 
@@ -219,6 +294,9 @@ def _cmd_smoke_test(outdir: Path, install) -> int:
                 "ok": bool(va.get("ok")) and len(va.get("rows", [])) == 3,
                 "installed_packages": len(pkgs),
             }
+
+            # 4b. Modelica: compile and simulate with JModelica, when it is installed
+            report["checks"]["modelica"] = _check_modelica(kernel)
         finally:
             kernel.stop()
 
@@ -256,6 +334,10 @@ def _cmd_smoke_test(outdir: Path, install) -> int:
         def capture_stage_3() -> None:
             app.processEvents()
             win.grab().save(str(outdir / "octalab_simulink_embedded.png"))
+            model = modelica_bridge.octalink_support().__file__
+            win.open_file(Path(model).parent / "examples" / "modelica" / "BouncingBall.mo")
+            app.processEvents()
+            win.grab().save(str(outdir / "octalab_modelica_editor.png"))
             win.toggle_theme()
             win.center_tabs.setCurrentIndex(0)
             win.toolstrip.setCurrentIndex(0)
@@ -277,6 +359,7 @@ def _cmd_smoke_test(outdir: Path, install) -> int:
         shots = [
             outdir / "octalab_desktop_light.png",
             outdir / "octalab_simulink_embedded.png",
+            outdir / "octalab_modelica_editor.png",
             outdir / "octalab_desktop_dark.png",
         ]
         report["checks"]["gui_and_embedded_octalink"] = {
@@ -298,8 +381,11 @@ def main(argv: list[str] | None = None) -> int:
         inst_oc = install_octc_release()
         print(f"Installed octc {inst_oc.version} at {inst_oc.exe}")
         return 0
+    if args.install_jmodelica is not None:
+        return _cmd_install_jmodelica(args.install_jmodelica)
+    if args.jmodelica:
+        os.environ["OCTALAB_JMODELICA"] = str(Path(args.jmodelica).expanduser().resolve())
     if args.octc:
-        import os
         os.environ["OCTALAB_OCTC"] = args.octc
     if args.list:
         return _cmd_list(args.octave, args.octc)

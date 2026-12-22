@@ -30,6 +30,9 @@ function out_json = octalab_capture_figures (seq_id)
         fname = sprintf ('Figure %d', round (fnum));
       endif
       ax = findall (fh, 'type', 'axes');
+      if (~isempty (ax))
+        ax = ax(~strcmp (get (ax, 'tag'), 'legend'));  % a legend is an axes too
+      endif
       if (isempty (ax))
         % Skip empty figure shells with no plotted content
         continue;
@@ -48,12 +51,16 @@ function out_json = octalab_capture_figures (seq_id)
 
       png_path = fullfile (fig_dir, sprintf ('fig_%d_%d.png', round (fnum), round (seq_id)));
       try
-        print (fh, png_path, '-dpng', '-r150');
+        if (strcmp (get (fh, '__graphics_toolkit__'), 'gnuplot'))
+          print_with_gnuplot (fh, png_path);
+        else
+          print (fh, png_path, '-dpng', '-r150');
+        endif
       catch
         if (any (strcmp (available_graphics_toolkits (), 'gnuplot')))
           warning ('off', 'Octave:gnuplot-graphics');
           graphics_toolkit (fh, 'gnuplot');
-          print (fh, png_path, '-dpng', '-r150');
+          print_with_gnuplot (fh, png_path);
         else
           rethrow (lasterror ());
         endif
@@ -93,4 +100,48 @@ function out_json = octalab_capture_figures (seq_id)
 
   entries = entries(1:idx);
   out_json = jsonencode (entries);
+endfunction
+
+function print_with_gnuplot (fh, png_path)
+  % gnuplot only draws legends that legend() made while gnuplot was the default
+  % toolkit. Draw such a copy for the picture and leave the user's legend as it is.
+  default = graphics_toolkit ();
+  originals = [];
+  copies = [];
+  if (~strcmp (default, 'gnuplot'))
+    originals = findall (fh, 'type', 'axes', 'tag', 'legend');
+  endif
+  current_figure = get (0, 'currentfigure');
+  current_axes = get (fh, 'currentaxes');
+  unwind_protect
+    for h = originals(:).'
+      if (~strcmp (get (h, 'visible'), 'on'))
+        continue;
+      endif
+      ax = getappdata (h, '__axes_handle__');
+      try
+        set (h, 'tag', '');
+        set (ax(1), '__legend_handle__', []);
+        graphics_toolkit ('gnuplot');
+        copies(end + 1) = legend (ax(1), get (h, 'string'), 'location', get (h, 'location'), ...
+                                  'interpreter', get (h, 'interpreter'));
+        % The axes' listener would lay the copy out as a legend of its own kind
+        setappdata (copies(end), '__updating_layout__', true);
+      catch
+        % The picture is still useful without this legend
+      end_try_catch
+      graphics_toolkit (default);
+      set (h, 'tag', 'legend');
+    endfor
+    print (fh, png_path, '-dpng', '-r150');
+  unwind_protect_cleanup
+    graphics_toolkit (default);
+    delete (copies(ishghandle (copies)));
+    for h = originals(:).'
+      ax = getappdata (h, '__axes_handle__');
+      set (ax(1), '__legend_handle__', h);
+    endfor
+    set (fh, 'currentaxes', current_axes);
+    set (0, 'currentfigure', current_figure);
+  end_unwind_protect
 endfunction

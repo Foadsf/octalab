@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import datetime
+import html
 import json
 import os
 import re
@@ -53,6 +54,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from octalab import modelica_bridge
 from octalab.toolboxes import TOOLBOX_CATALOG
 from octalab.ui.theme import variable_type_icon
 
@@ -98,6 +100,8 @@ class _FunctionBrowserPopup(QMenu):
             ("sim('model', 'StopTime', '5')", "Simulate Simulink model"),
             ("open_system('model')", "Open Simulink block diagram"),
             ("get_param('model', 'StopTime')", "Query Simulink parameter"),
+            ("simmodelica('Model.mo')", "Compile and simulate a Modelica model (JModelica)"),
+            ("compilemodelica('Model.mo')", "Compile a Modelica model to an FMU (JModelica)"),
             ("mcc -m script.m", "Compile standalone native executable"),
             ("codegen script.m -report", "Generate standalone C11 code"),
             ("openvar('A')", "Open variable in Variable Editor"),
@@ -650,6 +654,7 @@ class CurrentFolderPanel(QWidget):
     folder_changed = pyqtSignal(Path)
     run_file_requested = pyqtSignal(Path)
     compile_file_requested = pyqtSignal(Path, str)
+    modelica_requested = pyqtSignal(Path, str)
 
     def __init__(self, initial_dir: Path, parent=None) -> None:
         super().__init__(parent)
@@ -730,6 +735,15 @@ class CurrentFolderPanel(QWidget):
             info += "<br>Simulink Block Diagram Model"
         elif ext == ".omlx":
             info += "<br>Live Script"
+        elif ext == ".mo":
+            info += "<br>Modelica Model"
+            try:
+                classes = modelica_bridge.octalink_support().classes_in(p.read_text(encoding="utf-8-sig", errors="replace"))
+                info += "<br><i>" + html.escape(", ".join(classes[:6]) + (", ..." if len(classes) > 6 else "")) + "</i>"
+            except OSError:
+                pass
+        elif ext == ".fmu":
+            info += "<br>Functional Mock-up Unit (FMI)"
         self.details_lbl.setText(info)
 
     def _on_double_click(self, index) -> None:
@@ -761,6 +775,15 @@ class CurrentFolderPanel(QWidget):
                 a_cg = QAction("Generate C/C++ Code (codegen)", self)
                 a_cg.triggered.connect(lambda: self.compile_file_requested.emit(p, "emit-c"))
                 menu.addAction(a_cg)
+            if p.suffix.lower() in (".mo", ".fmu"):
+                for label, action in (("Simulate (simmodelica)", "simulate"),
+                                      ("Compile to FMU (compilemodelica)", "compile"),
+                                      ("Add to Simulink Model...", "insert")):
+                    if action == "compile" and p.suffix.lower() == ".fmu":
+                        label = "Show Inputs, Outputs and Parameters"
+                    a_mo = QAction(label, self)
+                    a_mo.triggered.connect(lambda _c=False, a=action: self.modelica_requested.emit(p, a))
+                    menu.addAction(a_mo)
         elif p.is_dir():
             a_cd = QAction("Open Folder", self)
             a_cd.triggered.connect(lambda: (self.set_directory(p), self.folder_changed.emit(p)))
@@ -968,8 +991,8 @@ class FigureViewerWidget(QWidget):
             self.cursor_readout.setText("No 2-D line trace data on this figure")
             return
         tr = traces[0]
-        xs = tr.get("x") or []
-        ys = tr.get("y") or []
+        # A line with a single point arrives as a number instead of a list.
+        xs, ys = (v if isinstance(v, list) else [] if v is None else [v] for v in (tr.get("x"), tr.get("y")))
         if not xs or not ys:
             self.cursor_readout.setText("X: —   Y: —")
             return

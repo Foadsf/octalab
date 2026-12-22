@@ -15,7 +15,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from PyQt6.QtCore import Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QPointF, Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import (
     QDockWidget,
     QFrame,
@@ -45,6 +45,7 @@ _START_TEMPLATES: tuple[tuple[str, str, str, str], ...] = (
     ("House Heating Thermal", "mwe_house_heating", "Relay thermostat + heater/house subsystems over 48 hours", "signal"),
     ("Van der Pol Oscillator", "mwe_van_der_pol", "Nonlinear limit-cycle oscillator with editable damping", "plot"),
     ("Digital Motor (Stiff)", "mwe_motor_position_digital", "Discrete Zero-Pole controller + ZOH on implicit SDIRK4", "signal"),
+    ("Modelica DC Motor (PI)", "modelica_dc_motor", "DC motor written in Modelica, compiled by JModelica, under PI control", "modelica"),
     ("Adaptive Cruise (ACC)", "robotics_acc_adaptive_cruise", "Multi-loop spacing & velocity control for autonomous driving", "simulink"),
 )
 
@@ -302,6 +303,25 @@ class SimulinkPanel(QWidget):
         except Exception as exc:
             self.status_message.emit(f"Could not open model: {exc}")
             return False
+
+    def add_modelica_block(self, path: Path, model_class: str = "") -> bool:
+        """Put a Modelica model or FMU into the open diagram and show its block dialog."""
+        win = self.octalink_win
+        if not win:
+            return False
+        self.stack.setCurrentIndex(1)
+        point = None
+        blocks = [b.sceneBoundingRect() for b in win.current_scene.blocks]
+        if blocks:  # below the diagram, not on top of it
+            point = QPointF(min(r.left() for r in blocks), max(r.bottom() for r in blocks) + 60)
+        block = win.insert_block("Modelica Model", point)
+        if block is None:
+            return False
+        win.view.ensureVisible(block)
+        block.params["model file"] = str(path)
+        block.params["model class"] = model_class
+        win.edit_modelica_block(block)
+        return True
 
     def push_workspace_variables(self, variables: list[dict[str, Any]]) -> int:
         if not self.octalink_win or not hasattr(self.octalink_win, "root_scene"):

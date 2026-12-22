@@ -11,6 +11,8 @@
 #   - OctaLab-<ver>-macos-arm64             (single ad-hoc signed Mach-O binary)
 #   - OctaLab-<ver>-macos-x86_64            (single ad-hoc signed Mach-O binary)
 #   - SHA256SUMS.txt
+#
+# JModelica is fetched on demand (--install-jmodelica) and not bundled; README.md says why.
 name: Release
 
 on:
@@ -167,6 +169,19 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & $Exe --smoke-test "$env:RUNNER_TEMP\octalab_smoke" | Out-Host
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      # JModelica is not in the executable. Install it as a user would, then compile and
+      # simulate a Modelica model in both engines with the bundled Python and GNU Octave.
+      - name: Install JModelica on demand and simulate a Modelica model
+        shell: pwsh
+        run: |
+          $Exe = (Get-ChildItem dl -Filter "OctaLab-*.exe" | Select-Object -First 1).FullName
+          & $Exe --install-jmodelica | Out-Host
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $check = & $Exe --headless-check | Out-String
+          $code = $LASTEXITCODE
+          Write-Host $check
+          if ($code -ne 0) { exit $code }
+          if ($check -notmatch "modelica_error=\S+ OK") { throw "The Modelica model was not simulated." }
       - if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -207,6 +222,14 @@ jobs:
           "$IMG" --list
           "$IMG" --headless-check
           QT_QPA_PLATFORM=offscreen "$IMG" --smoke-test "$RUNNER_TEMP/octalab_smoke"
+      - name: Install JModelica on demand and simulate a Modelica model
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: |
+          IMG="$(ls dl/OctaLab-*.AppImage)"
+          "$IMG" --install-jmodelica
+          "$IMG" --headless-check | tee check.json
+          grep -E "modelica_error=[^ ]+ OK" check.json
       - if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -238,6 +261,12 @@ jobs:
           "$BIN" --list
           "$BIN" --headless-check
           QT_QPA_PLATFORM=offscreen "$BIN" --smoke-test "$RUNNER_TEMP/octalab_smoke"
+      - name: Install JModelica on demand and simulate a Modelica model
+        run: |
+          BIN="$(ls dl/OctaLab-*-macos-*)"
+          "$BIN" --install-jmodelica
+          "$BIN" --headless-check | tee check.json
+          grep -E "modelica_error=[^ ]+ OK" check.json
       - if: always()
         uses: actions/upload-artifact@v4
         with:

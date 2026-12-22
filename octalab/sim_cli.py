@@ -26,6 +26,11 @@ def _ensure_octalink_path() -> Path:
     s = str(VENDOR_OCTALINK)
     if s not in sys.path:
         sys.path.insert(0, s)
+    if str(REPO_ROOT) not in sys.path:
+        sys.path.insert(0, str(REPO_ROOT))
+    from octalab import modelica_bridge
+
+    modelica_bridge.activate()  # the JModelica that Modelica blocks are compiled with
     return VENDOR_OCTALINK
 
 
@@ -97,6 +102,89 @@ def _find_block(scene_dict: dict[str, Any], block_path: str) -> dict[str, Any] |
         else:
             return None
     return None
+
+
+# ---- Modelica Model blocks (their ports and parameters come from the compiled model)
+_MODELICA_KEYS = {
+    "modelfile": "model file", "filename": "model file", "fmu": "model file",
+    "modelclass": "model class", "class": "model class", "extraoutputs": "extra outputs",
+}
+
+
+def _is_modelica(block: dict[str, Any]) -> bool:
+    return block.get("type") == "Modelica Model"
+
+
+def _scene_of(scene_dict: dict[str, Any], block: dict[str, Any]) -> dict[str, Any]:
+    """The scene (root or subsystem) that directly holds ``block``."""
+    if any(b is block for b in scene_dict.get("blocks", [])):
+        return scene_dict
+    for b in scene_dict.get("blocks", []):
+        if isinstance(b.get("sub_scene"), dict):
+            hit = _scene_of(b["sub_scene"], block)
+            if hit:
+                return hit
+    return {}
+
+
+def _set_modelica_params(root: dict[str, Any], block: dict[str, Any], changes: dict[str, str]) -> None:
+    """Change a Modelica block, compile it, and keep its wires by port name."""
+    import modelica_support as support
+
+    params = dict(block.get("params") or {})
+    own = False
+    for key, value in changes.items():
+        name = _MODELICA_KEYS.get(key.lower().replace(" ", "").replace("_", ""), "")
+        if key in {p["name"] for p in support.read_interface(params)["parameters"]}:
+            name = ""  # a parameter of the model wins over an option's alias
+        if not name:
+            if str(value).strip():
+                params[key] = value
+            else:
+                params.pop(key, None)  # back to the model's own value
+            continue
+        own = True
+        if name == "model file" and str(value).strip():
+            path = Path(value).expanduser()
+            value = str(path if path.is_absolute() else Path.cwd() / path)
+        params[name] = value
+    file = str(params.get("model file", ""))
+    if own and file.lower().endswith(".fmu"):
+        params["model class"] = ""
+    elif own and file.lower().endswith(".mo") and Path(file).is_file():
+        classes = support.classes_in(Path(file).read_text(encoding="utf-8-sig", errors="replace"))
+        if params.get("model class") not in classes:
+            if "modelclass" in {k.lower().replace(" ", "") for k in changes}:
+                pass  # the compiler explains what is wrong with a class that was asked for
+            elif len(classes) == 1:
+                params["model class"] = classes[0]
+            else:
+                raise ValueError(f"{Path(file).name} defines {', '.join(classes) or 'no model'}; "
+                                 "set ModelFile and ModelClass together.")
+    lost = support.update_block(_scene_of(root, block), block, params)
+    if lost:
+        print(f"Removed the lines of ports the model no longer has: {', '.join(lost)}")
+
+
+def _modelica_param(block: dict[str, Any], name: str) -> str:
+    """A parameter of a Modelica block: as set, or the model's own value."""
+    import modelica_support as support
+
+    params, interface = block.get("params") or {}, support.read_interface(block.get("params") or {})
+    if name in params:
+        return str(params[name])
+    values = {p["name"]: p["start"] for p in interface["parameters"]}
+    if name in values:
+        return values[name]
+    key = name.lower().replace(" ", "").replace("_", "")
+    if key in _MODELICA_KEYS:
+        return str(params.get(_MODELICA_KEYS[key], ""))
+    if key in ("inputs", "outputs"):
+        return ", ".join(port["name"] for port in interface[key])
+    if key == "blocktype":
+        return str(block["type"])
+    raise KeyError(f"Parameter '{name}' not found on '{block['name']}'. Available: "
+                   f"{sorted([*values, 'ModelFile', 'ModelClass', 'ExtraOutputs', 'Inputs', 'Outputs'])}")
 
 
 def run_sim_command(req_path: Path, res_path: Path) -> int:
@@ -249,7 +337,9 @@ def get_param_command(target: str, param_name: str, res_path: Path) -> int:
                 raise KeyError(f"Block '{block_part}' not found in '{model_part}'.")
             bparams = dict(specs[hit["type"]]["params"])
             bparams.update(hit.get("params", {}))
-            if param_name in bparams:
+            if _is_modelica(hit):
+                val = _modelica_param(hit, param_name)
+            elif param_name in bparams:
                 val = bparams[param_name]
             else:
                 low = {k.lower(): v for k, v in bparams.items()}
@@ -297,13 +387,16 @@ def set_param_command(target: str, param_name: str, param_value: str) -> int:
         if hit is None:
             print(f"Block '{block_part}' not found in '{model_part}'", file=sys.stderr)
             return 1
-        bparams = hit.setdefault("params", {})
-        spec_params = specs[hit["type"]]["params"]
-        matched_key = next(
-            (k for k in list(bparams) + list(spec_params) if k.lower() == param_name.lower()),
-            param_name,
-        )
-        bparams[matched_key] = param_value
+        if _is_modelica(hit):
+            _set_modelica_params(doc.get("root", doc), hit, {param_name: param_value})
+        else:
+            bparams = hit.setdefault("params", {})
+            spec_params = specs[hit["type"]]["params"]
+            matched_key = next(
+                (k for k in list(bparams) + list(spec_params) if k.lower() == param_name.lower()),
+                param_name,
+            )
+            bparams[matched_key] = param_value
 
     mvp_model.save_document(str(model_path), doc, specs)
     return 0
@@ -388,6 +481,9 @@ _LIB_BLOCK_ALIASES = {
     "to csv": "To CSV",
     "terminator": "Terminator",
     "assertion": "Assertion",
+    "modelica model": "Modelica Model",
+    "modelica": "Modelica Model",
+    "fmu": "Modelica Model",
 }
 
 
@@ -407,8 +503,18 @@ def _resolve_block_type(lib_path: str, specs: dict[str, Any]) -> str:
     raise ValueError(f"Unknown Simulink library block '{lib_path}'.")
 
 
-def _parse_port_spec(port_spec: str) -> tuple[str, int]:
+def _parse_port_spec(port_spec: str, root: dict[str, Any] | None = None, output: bool = False) -> tuple[str, int]:
     parts = port_spec.strip().rsplit("/", 1)
+    if len(parts) == 2 and not parts[1].isdigit():
+        block = _find_block(root or {}, parts[0])
+        if block is not None and _is_modelica(block):  # its ports have names: 'Motor/w'
+            from modelica_support import port_names
+
+            names = port_names(block["params"])[1 if output else 0]
+            if parts[1] in names:
+                return parts[0], names.index(parts[1])
+            raise ValueError(f"'{parts[0]}' has no {'output' if output else 'input'} '{parts[1]}'. "
+                             f"It has: {', '.join(names) or 'none'}.")
     if len(parts) != 2 or not parts[1].isdigit():
         raise ValueError(f"Expected 'BlockName/PortNumber', got '{port_spec}'.")
     return parts[0], max(0, int(parts[1]) - 1)
@@ -472,7 +578,8 @@ def add_block_command(lib_path: str, dest_block_path: str, params_json: str | No
         raise ValueError(f"Block '{bname}' already exists in '{model_part}'.")
 
     bparams = dict(specs[btype]["params"])
-    if params_json:
+    modelica_changes = json.loads(params_json) if params_json and btype == "Modelica Model" else {}
+    if params_json and not modelica_changes:
         extra = json.loads(params_json)
         for k, v in extra.items():
             matched = next((ek for ek in bparams if ek.lower() == k.lower()), k)
@@ -488,6 +595,8 @@ def add_block_command(lib_path: str, dest_block_path: str, params_json: str | No
         "y": 100 + row * 110,
         "params": bparams,
     })
+    if modelica_changes:
+        _set_modelica_params(root, blocks[-1], modelica_changes)
     mvp_model.save_document(str(model_path), doc, specs)
     return 0
 
@@ -526,8 +635,8 @@ def add_line_command(model_spec: str, src_spec: str, dst_spec: str, label: str =
     model_path = resolve_model_path(model_spec)
     doc = mvp_model.read_document(str(model_path), specs)
     root = doc.get("root", doc)
-    src_name, src_port = _parse_port_spec(src_spec)
-    dst_name, dst_port = _parse_port_spec(dst_spec)
+    src_name, src_port = _parse_port_spec(src_spec, root, output=True)
+    dst_name, dst_port = _parse_port_spec(dst_spec, root)
     src_blk = _find_block(root, src_name)
     dst_blk = _find_block(root, dst_name)
     if src_blk is None:
@@ -558,8 +667,8 @@ def delete_line_command(model_spec: str, src_spec: str, dst_spec: str) -> int:
     model_path = resolve_model_path(model_spec)
     doc = mvp_model.read_document(str(model_path), specs)
     root = doc.get("root", doc)
-    src_name, src_port = _parse_port_spec(src_spec)
-    dst_name, dst_port = _parse_port_spec(dst_spec)
+    src_name, src_port = _parse_port_spec(src_spec, root, output=True)
+    dst_name, dst_port = _parse_port_spec(dst_spec, root)
     src_blk = _find_block(root, src_name)
     dst_blk = _find_block(root, dst_name)
     if src_blk and dst_blk:

@@ -99,6 +99,7 @@ class OctaveKernel:
         env["OCTALAB_PYTHON"] = sys.executable
         env["OCTALAB_SIM_CLI"] = str((PACKAGE_ROOT / "sim_cli.py").resolve())
         env["OCTALAB_OCTC_CLI"] = str((PACKAGE_ROOT / "octc_cli.py").resolve())
+        env["OCTALAB_MODELICA_CLI"] = str((PACKAGE_ROOT / "modelica_cli.py").resolve())
         env["PYTHONIOENCODING"] = "utf-8"
         # Isolate GNU Octave's own Qt/plugin runtime from Python's PyQt6 runtime
         env.pop("QT_PLUGIN_PATH", None)
