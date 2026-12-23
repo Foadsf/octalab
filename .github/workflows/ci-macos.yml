@@ -1,0 +1,63 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Apart from ci.yml, because GitHub often has no Mac runner to give. It then cancels the job after
+# 15 minutes, which says nothing about the code. A job that failed is a real failure.
+name: CI (macOS)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-macos-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHONUTF8: "1"
+  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+jobs:
+  test-macos:
+    name: Test (macOS ${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: arm64,  runner: macos-15,       conda: osx-arm64 }
+          - { arch: x86_64, runner: macos-15-intel, conda: osx-64 }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # Homebrew compiles Octave on Intel, which takes too long. PATH gets it last, so that python3 stays the one above.
+      - name: Install GNU Octave from conda-forge
+        run: |
+          curl -fsSL https://micro.mamba.pm/api/micromamba/${{ matrix.conda }}/latest | tar -xj -C "$RUNNER_TEMP" bin/micromamba
+          "$RUNNER_TEMP/bin/micromamba" create -y -p "$RUNNER_TEMP/octave" -c conda-forge --override-channels octave gnuplot
+          echo "PATH=$PATH:$RUNNER_TEMP/octave/bin" >> "$GITHUB_ENV"
+          echo "OCTAVE_HOME=$RUNNER_TEMP/octave" >> "$GITHUB_ENV"
+          OCTAVE_HOME="$RUNNER_TEMP/octave" "$RUNNER_TEMP/octave/bin/octave-cli" --eval 'disp(version)'
+      - name: Install Python dependencies
+        run: |
+          python3 -m pip install --upgrade pip
+          python3 -m pip install -e ".[dev,apps]" zstandard
+      - name: Install verified octc binary
+        run: python3 launch_octalab.py --install-octc
+      - name: Install verified JModelica
+        run: python3 launch_octalab.py --install-jmodelica
+      - name: Run full test suite
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          python3 launch_octalab.py --list
+          python3 -m pytest -v tests/test_octalab.py
+      - name: Compile and simulate Modelica models with JModelica
+        env:
+          QT_QPA_PLATFORM: offscreen
+          OCTALAB_REQUIRE_JMODELICA: "1"
+        run: python3 -m pytest -v -s tests/test_modelica.py

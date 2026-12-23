@@ -68,7 +68,7 @@ Applying the zero-fork, isolated-profile philosophy of [FreeCAD NX-Style](https:
 
 ## Monolithic Portable Releases (Download & Run — Zero Archives, Zero Installers)
 
-Tagging `v<version>` triggers [`.github/workflows/release.yml`](.github/workflows/release.yml), which builds and verifies six hardware/vendor-agnostic, single-file monolithic portable executables on clean native runners (plus `SHA256SUMS.txt`) — **no `.zip`, `.tar.gz`, `.7z`, `.dmg`, or helper/runner scripts**:
+Tagging `v<version>` triggers [`.github/workflows/release.yml`](.github/workflows/release.yml), which builds and verifies six hardware/vendor-agnostic, single-file monolithic portable executables (plus `SHA256SUMS.txt`) — **no `.zip`, `.tar.gz`, `.7z`, `.dmg`, or helper/runner scripts**:
 
 | Platform & Arch | Single-File Executable | Bundled Inside |
 |---|---|---|
@@ -78,6 +78,8 @@ Tagging `v<version>` triggers [`.github/workflows/release.yml`](.github/workflow
 | Linux aarch64 | `OctaLab-<ver>-linux-aarch64.AppImage` | Native ARM64 single zstd AppImage carrying relocatable GNU Octave + Python 3.12 + PyQt6 + OctaLab + OctaLink + static `octc-linux-arm64` |
 | macOS Apple Silicon | `OctaLab-<ver>-macos-arm64` | Single ad-hoc signed Mach-O (`__DATA,__octalab_sfx`) carrying relocatable GNU Octave + Python 3.12 + PyQt6 + OctaLab + OctaLink + native `octc-macos-arm64` |
 | macOS Intel | `OctaLab-<ver>-macos-x86_64` | Single ad-hoc signed Mach-O (`__DATA,__octalab_sfx`) carrying relocatable GNU Octave + Python 3.12 + PyQt6 + OctaLab + OctaLink + native `octc-macos-x64` |
+
+The Windows and Linux executables are built on their own platform and must pass a test on a clean native runner before publishing. The macOS executables are cross-built on Linux with the method of [floss-macos-gui-mwe](https://github.com/Foadsf/floss-macos-gui-mwe), because GitHub often has no Mac runner to give. [`packaging/macos/check_dist.py`](packaging/macos/check_dist.py) checks architecture, signatures, libraries and contents there. The workflow also runs them on real Macs, but publishing does not wait for that, so the release notes say which file was run on a Mac.
 
 **JModelica is fetched on demand, not bundled.** Its licence (GPL-3.0) would allow bundling. The reasons are size and use: it adds a download of 56 MB (macOS) to 193 MB (Windows) to executables of 511 to 698 MB, and on Windows 618 MB to what the first start unpacks, for everyone, while only Modelica users need it. On Linux and macOS a bundled copy would still not work on its own, because compiling a model needs the system's C compiler. Every platform installs it with one command, `OctaLab-<ver>-... --install-jmodelica`, and the release workflow runs exactly that with each executable and then compiles and simulates a model in both engines.
 
