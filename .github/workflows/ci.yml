@@ -79,9 +79,11 @@ jobs:
           OCTALAB_REQUIRE_JMODELICA: "1"
         run: python -m pytest -v tests/test_modelica.py
 
+  # On Intel, because GitHub often has no Apple Silicon runner to give and then cancels the job,
+  # which fails the run. release.yml tries the finished Apple Silicon executable when it gets one.
   test-macos:
-    name: Test (macOS arm64)
-    runs-on: macos-15
+    name: Test (macOS x86_64)
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
         with:
