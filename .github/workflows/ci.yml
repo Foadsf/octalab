@@ -97,6 +97,8 @@ jobs:
           curl -fsSL https://micro.mamba.pm/api/micromamba/osx-64/latest | tar -xj -C "$RUNNER_TEMP" bin/micromamba
           "$RUNNER_TEMP/bin/micromamba" create -y -p "$RUNNER_TEMP/octave" -c conda-forge --override-channels octave gnuplot
           echo "PATH=$PATH:$RUNNER_TEMP/octave/bin" >> "$GITHUB_ENV"
+          echo "OCTAVE_HOME=$RUNNER_TEMP/octave" >> "$GITHUB_ENV"
+          OCTAVE_HOME="$RUNNER_TEMP/octave" "$RUNNER_TEMP/octave/bin/octave-cli" --eval 'disp(version)'
       - name: Install Python dependencies
         run: |
           python3 -m pip install --upgrade pip
