@@ -35,7 +35,9 @@
 #  include <unistd.h>
 #  ifdef __APPLE__
 #    include <mach-o/getsect.h>
-#    include <mach-o/ldsyms.h>
+#    include <mach-o/loader.h>
+/* From <mach-o/ldsyms.h>, which Zig's macOS headers lack. */
+extern const struct mach_header_64 _mh_execute_header;
 #  endif
 #  define PATH_SEP '/'
 #endif

@@ -6,8 +6,8 @@ Modes:
   1. PE/ELF overlay mode (`--stub launcher.exe --out OctaLab.exe`):
      Copies stub binary, appends zstd stream, and writes the 96-byte footer.
   2. Mach-O section mode (`--macho-section --out payload.sect`):
-     Writes 48-byte header (magic + runtime_key) + zstd stream ready for
-     `clang -Wl,-sectcreate,__DATA,__octalab_sfx,payload.sect`.
+     Writes 48-byte header (magic + runtime_key) + zstd stream, which
+     `packaging/macos/payload.S` puts into section __DATA,__octalab_sfx.
 """
 
 from __future__ import annotations
@@ -104,7 +104,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--version", required=True, help="OctaLab version string (e.g. 0.1.0).")
     ap.add_argument("--out", required=True, help="Output executable (or Mach-O section payload).")
     ap.add_argument("--stub", help="Compiled launcher stub binary (for PE/ELF overlay mode).")
-    ap.add_argument("--macho-section", action="store_true", help="Emit 48-byte header + zstd payload for macOS -sectcreate.")
+    ap.add_argument("--macho-section", action="store_true", help="Emit 48-byte header + zstd payload for the macOS section.")
     ap.add_argument("--level", type=int, default=15, help="Zstd compression level (1..19, default 15).")
     args = ap.parse_args(argv)
 
