@@ -57,12 +57,21 @@ Invoke-Checked "verify Windows PyQt6 import" {
 }
 
 # 1b. Fetch official unmodified portable GNU Octave Windows release (.7z)
-$OctaveVer = if ($env:OCTAVE_VERSION) { $env:OCTAVE_VERSION } else { "11.3.0" }
+# From ftp.gnu.org, because ftpmirror.gnu.org can redirect to a mirror with a wrong certificate.
+# The SHA-256 is that of the archive whose .sig is a good signature by the Octave maintainer,
+# key DBD9C84E39FE1AAE99F04446B05F05B75D36644B of https://ftp.gnu.org/gnu/gnu-keyring.gpg.
+$OctaveVer = "11.3.0"
+$OctaveSha256 = "fd3cf0e885467a15211b8ceded42800432a5462481324d49a896ef257e05d1a0"
 $Octave7z = Join-Path $Work "octave-$OctaveVer-w64.7z"
 if (-not (Test-Path $Octave7z)) {
-    $OctaveUrl = "https://ftpmirror.gnu.org/gnu/octave/windows/octave-$OctaveVer-w64.7z"
+    $OctaveUrl = "https://ftp.gnu.org/gnu/octave/windows/octave-$OctaveVer-w64.7z"
     Write-Host "Downloading official GNU Octave $OctaveVer portable archive..."
-    Invoke-WebRequest $OctaveUrl -OutFile $Octave7z
+    Invoke-WebRequest $OctaveUrl -OutFile $Octave7z -MaximumRetryCount 3 -RetryIntervalSec 15
+}
+$Actual = (Get-FileHash $Octave7z -Algorithm SHA256).Hash
+if ($Actual -ne $OctaveSha256) {
+    Remove-Item $Octave7z
+    throw "SHA-256 mismatch for GNU Octave ${OctaveVer}: expected $OctaveSha256, got $Actual"
 }
 $SevenZip = (Get-Command 7z -ErrorAction SilentlyContinue).Source
 if (-not $SevenZip -and (Test-Path "$env:ProgramFiles\7-Zip\7z.exe")) { $SevenZip = "$env:ProgramFiles\7-Zip\7z.exe" }
