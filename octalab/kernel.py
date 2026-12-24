@@ -308,10 +308,11 @@ class OctaveKernel:
                 if (capture_figures and self.embed_figures)
                 else ""
             )
+            # The user's code may contain `clear`, so set the status only after it has run.
             runner = (
-                "__octalab_ok__ = 'ok';\n"
                 "try\n"
                 f"  source('{code_path_oct}');\n"
+                "  __octalab_ok__ = 'ok';\n"
                 "catch __octalab_err__\n"
                 "  __octalab_ok__ = 'err';\n"
                 "  fprintf('__OCTALAB_ERR__%s\\n', __octalab_err__.message);\n"
