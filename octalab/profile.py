@@ -146,6 +146,11 @@ addpath ('{_oct_str(shims_dir)}');
 if (exist ('{_oct_str(shims_dir / "compat")}', 'dir'))
   addpath ('{_oct_str(shims_dir / "compat")}', '-end');
 endif
+if (ispc ())
+  % print.m there calls GNU Octave's print, which it can only find through this handle
+  setappdata (0, 'octalab_original_print', @print);
+  addpath ('{_oct_str(shims_dir / "windows")}');
+endif
 
 % Export bridge directories for OctaLab kernel & Simulink (OctaLink) integration
 setenv ('OCTALAB_FIGURES_DIR', '{_oct_str(figures_dir)}');

@@ -26,4 +26,4 @@ octalab = "launch_octalab:main"
 include = ["octalab*"]
 
 [tool.setuptools.package-data]
-octalab = ["octave_shims/*.m", "examples/*.m", "examples/*.omlx"]
+octalab = ["octave_shims/*.m", "octave_shims/*/*.m", "examples/*.m", "examples/*.omlx"]

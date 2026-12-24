@@ -289,6 +289,11 @@ def _cmd_smoke_test(outdir: Path, install) -> int:
             fig_ok = bool(fig_png) and _picture_is_drawn(Path(fig_png))
             report["checks"]["compat_shims_and_figures"] = {"ok": r2.ok and fig_ok, "figures": len(r2.figures)}
 
+            # 2b. The user's own print, in the session that the desktop uses
+            saved = outdir / "smoke_print.png"
+            r2b = kernel.execute(f"print('{str(saved).replace(chr(92), '/')}', '-dpng');")
+            report["checks"]["print_saves_figure"] = {"ok": r2b.ok and _picture_is_drawn(saved), "error": r2b.error.strip()[:400]}
+
             # 3. Simulink (OctaLink) sim() + get_param() bridge
             r3 = kernel.execute(
                 "st = get_param('mwe_dc_motor', 'StopTime'); "

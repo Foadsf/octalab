@@ -109,6 +109,14 @@ class OctaveKernel:
         # Ensure Octave's bundled mingw64/bin is discoverable FIRST for Octave's child process
         oct_bin = str(self.install.cli_exe.parent)
         env["PATH"] = oct_bin + os.pathsep + env.get("PATH", "")
+        # On Windows Octave's Qt is told where its plugins are, as Octave's own octave.bat does.
+        # Without them octave-svgconvert, which print runs, waits for ever behind a message box.
+        if os.name == "nt":
+            home = self.install.cli_exe.parent.parent
+            for plugins in (home / "qt6" / "plugins", home / "qt5" / "plugins", home / "plugins"):
+                if plugins.is_dir():
+                    env["QT_PLUGIN_PATH"] = str(plugins)
+                    break
         # conda's gnuplot looks for its PostScript files in the folder it was packaged in. In
         # a finished executable that folder is gone, and every figure would be a blank picture.
         for prologue in self.install.cli_exe.parent.parent.glob("share/gnuplot/*/PostScript/prologue.ps"):
