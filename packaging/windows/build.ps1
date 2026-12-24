@@ -91,7 +91,7 @@ Move-Item $OctTop.FullName (Join-Path $Payload "octave")
 $OctDir = Join-Path $Payload "octave"
 foreach ($rel in @(
     "usr", "var", "etc",
-    "mingw64/include", "mingw64/qt6", "mingw64/libexec",
+    "mingw64/include", "mingw64/libexec",
     "mingw64/lib/gcc", "mingw64/lib/cmake", "mingw64/lib/pkgconfig",
     "mingw64/share/doc", "mingw64/share/gtk-doc", "mingw64/share/info",
     "mingw64/share/man", "mingw64/share/locale", "mingw64/share/texinfo"
@@ -99,6 +99,9 @@ foreach ($rel in @(
     $p = Join-Path $OctDir $rel
     if (Test-Path $p) { Remove-Item -Recurse -Force $p -ErrorAction SilentlyContinue }
 }
+# Octave's print converts figures with octave-svgconvert, which needs Qt's platform plugins.
+Get-ChildItem (Join-Path $OctDir "mingw64/qt6") | Where-Object Name -ne "plugins" | Remove-Item -Recurse -Force
+Get-ChildItem (Join-Path $OctDir "mingw64/qt6/plugins") | Where-Object Name -ne "platforms" | Remove-Item -Recurse -Force
 Get-ChildItem (Join-Path $OctDir "mingw64/share") -Directory -Filter "cmake*" -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
 Get-ChildItem (Join-Path $OctDir "mingw64/lib") -Filter "*.a" -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
 Get-ChildItem $EnvDir -Recurse -Directory -Include "__pycache__","tests","test" -ErrorAction SilentlyContinue | Where-Object { $_.FullName -notmatch 'sympy\\core|scipy\\stats|numpy\\testing' } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
@@ -112,6 +115,20 @@ Invoke-Checked "verify trimmed Octave" {
     $env:OCTAVE_HOME = Join-Path $OctDir "mingw64"
     & (Join-Path $OctDir "mingw64/bin/octave-cli.exe") --no-gui --quiet --eval "v=eig([1 2;3 4]); printf('TRIMMED_OCTAVE_OK %s %.3f\n', version, real(v(1)));"
 }
+
+# Prove that figures can still be converted. Without Qt's plugins octave-svgconvert never ends.
+$Svg = Join-Path $Work "check.svg"
+$Pdf = Join-Path $Work "check.pdf"
+Set-Content $Svg '<svg xmlns="http://www.w3.org/2000/svg" width="100px" height="50px" viewBox="0 0 100 50"><rect width="50" height="50"/></svg>'
+Remove-Item $Pdf -ErrorAction SilentlyContinue
+$env:QT_PLUGIN_PATH = Join-Path $OctDir "mingw64/qt6/plugins"
+$Convert = Start-Process (Join-Path $OctDir "mingw64/bin/octave-svgconvert.exe") -PassThru -NoNewWindow `
+    -ArgumentList "`"$Svg`"", "pdf", "96.00", "none", "1", "`"$Pdf`""
+$null = $Convert.Handle  # keeps the exit code readable
+if (-not $Convert.WaitForExit(120000)) { $Convert.Kill(); throw "octave-svgconvert did not end" }
+if ($Convert.ExitCode -ne 0 -or -not (Test-Path $Pdf)) { throw "octave-svgconvert failed with exit code $($Convert.ExitCode)" }
+Remove-Item Env:QT_PLUGIN_PATH
+Write-Host "TRIMMED_SVGCONVERT_OK"
 
 # 2. Fetch SHA-256-verified monolithic octc binary for target Windows architecture
 Invoke-Checked "fetch octc" {

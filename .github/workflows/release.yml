@@ -177,6 +177,23 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & $Exe --smoke-test "$env:RUNNER_TEMP\octalab_smoke" | Out-Host
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      # A figure on the screen goes through octave-svgconvert, a hidden one through gnuplot.
+      # On the Arm runner Octave dies when it draws axes in any window, even without print.
+      - name: Save figures with print
+        shell: pwsh
+        timeout-minutes: 10
+        run: |
+          $Exe = (Get-ChildItem dl -Filter "OctaLab-*.exe" | Select-Object -First 1).FullName
+          $Dir = "$env:RUNNER_TEMP/octalab_smoke".Replace("\", "/")
+          $Cases = if ("${{ matrix.arch }}" -eq "arm64") { @("off") } else { @("on", "off") }
+          foreach ($Visible in $Cases) {
+              foreach ($Type in "png", "pdf") {
+                  $File = "$Dir/print_$Visible.$Type"
+                  & $Exe --eval "f = figure('visible', '$Visible'); plot(1:9); print(f, '$File', '-d$Type');" | Out-Host
+                  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+                  if ((Get-Item $File).Length -lt 1000) { throw "$File is empty." }
+              }
+          }
       # JModelica is not in the executable. Install it as a user would, then compile and
       # simulate a Modelica model in both engines with the bundled Python and GNU Octave.
       - name: Install JModelica on demand and simulate a Modelica model

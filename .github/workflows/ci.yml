@@ -69,7 +69,7 @@ jobs:
         run: python launch_octalab.py --install-octc
       - name: Run discovery, profile, GUI, OctaLink, and octc unit checks
         run: |
-          python -m pytest -v tests/test_octalab.py -k "not live_kernel and not kernel_math and not compat_shims and not simulink_cli and not live_native"
+          python -m pytest -v tests/test_octalab.py -k "not live_kernel and not print_saves and not kernel_math and not compat_shims and not simulink_cli and not live_native"
       - name: Install verified JModelica
         run: python launch_octalab.py --install-jmodelica
       # There is no GNU Octave on this runner. The release workflow simulates Modelica models

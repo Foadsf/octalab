@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import types
 from pathlib import Path
@@ -95,6 +96,25 @@ def test_matlab_compat_shims_and_offscreen_figure_capture(live_kernel: OctaveKer
     png = Path(r.figures[0]["png_path"])
     assert png.is_file() and png.stat().st_size > 2000
     assert launch_octalab._picture_is_drawn(png)
+
+
+def test_print_saves_the_users_figure(live_kernel: OctaveKernel, tmp_path: Path):
+    png = tmp_path / "saved.png"
+    r = live_kernel.execute(f"figure; plot(1:9); print('{png.as_posix()}', '-dpng');")
+    assert r.ok, r.error
+    assert launch_octalab._picture_is_drawn(png)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Octave only needs this on Windows")
+def test_octave_on_windows_gets_its_own_qt_plugins(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("QT_PLUGIN_PATH", "PyQt6's plugins")
+    prof = ensure_profile("qt", custom_root=tmp_path / "profile", reset=True)
+    install = types.SimpleNamespace(cli_exe=tmp_path / "mingw64" / "bin" / "octave-cli.exe")
+    kernel = OctaveKernel(install=install, profile=prof)
+    assert "QT_PLUGIN_PATH" not in kernel._build_env()
+    plugins = tmp_path / "mingw64" / "qt6" / "plugins"
+    plugins.mkdir(parents=True)
+    assert kernel._build_env()["QT_PLUGIN_PATH"] == str(plugins)
 
 
 def test_blank_picture_is_not_taken_for_a_figure(tmp_path: Path):
