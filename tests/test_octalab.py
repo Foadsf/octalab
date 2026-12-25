@@ -75,6 +75,49 @@ def test_kernel_math_workspace_and_variable_editor(live_kernel: OctaveKernel):
     assert isinstance(pkgs, list)
 
 
+@pytest.mark.parametrize(
+    "clear_cmd",
+    [
+        "clear", "clear all", "clear -all", "clear functions", "clear variables", "clearvars",
+        "clear; close all; clc",
+    ],
+)
+def test_live_kernel_finishes_after_clear(live_kernel: OctaveKernel, clear_cmd: str):
+    assert live_kernel.execute("before_clear = 1;").ok
+
+    r = live_kernel.execute(f"{clear_cmd};\nafter_clear = 3;\ndisp(after_clear + 39)", timeout=30)
+    assert r.ok, r.error
+    assert "42" in r.output
+    names = {entry["name"] for entry in r.workspace}
+    assert "after_clear" in names
+    assert ("before_clear" in names) == (clear_cmd == "clear functions")
+
+    # The next command still sees the variable made after the clear
+    r = live_kernel.execute("disp(after_clear + 4)", timeout=30)
+    assert r.ok and "7" in r.output, r.error
+
+
+def test_live_kernel_reports_error_figure_and_script_after_clear(live_kernel: OctaveKernel, tmp_path: Path):
+    r = live_kernel.execute("clear all; kept = 5; error('boom after clear')", timeout=30)
+    assert not r.ok
+    assert "boom after clear" in r.error
+    assert "timed out" not in r.error
+    assert "kept" in {entry["name"] for entry in r.workspace}
+
+    script = tmp_path / "starts_with_clear.m"
+    script.write_text(
+        "clear; close all; clc\nx = linspace(0, 1, 20);\nplot(x, x.^2); title('After clear');\ndisp('script done')\n",
+        encoding="utf-8",
+    )
+    script_oct = str(script).replace("\\", "/")
+    r = live_kernel.execute(f"run('{script_oct}')", timeout=120)
+    assert r.ok, r.error
+    assert "script done" in r.output
+    names = {entry["name"] for entry in r.workspace}
+    assert "x" in names and "kept" not in names
+    assert len(r.figures) == 1
+
+
 def test_matlab_compat_shims_and_offscreen_figure_capture(live_kernel: OctaveKernel):
     code = (
         "c = clip([-5, 0.5, 9], 0, 1);\n"
