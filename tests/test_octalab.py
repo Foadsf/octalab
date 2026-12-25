@@ -148,6 +148,19 @@ def test_print_saves_the_users_figure(live_kernel: OctaveKernel, tmp_path: Path)
     assert launch_octalab._picture_is_drawn(png)
 
 
+@pytest.mark.skipif(os.name != "nt", reason="OctaLab only replaces print on Windows")
+@pytest.mark.parametrize("visible", ["off", "on"])
+@pytest.mark.parametrize("ext, start", [("png", b"\x89PNG"), ("pdf", b"%PDF"), ("svg", b"<?xml")])
+def test_print_saves_every_format_on_windows(live_kernel: OctaveKernel, tmp_path: Path, visible: str, ext: str, start: bytes):
+    saved = tmp_path / f"saved.{ext}"
+    if visible == "on" and "fltk" in live_kernel.execute("figure; disp(get(gcf, '__graphics_toolkit__')); close;").output:
+        pytest.skip("Octave's own fltk print, which can hang while the screen is locked")
+    r = live_kernel.execute(f"figure('visible', '{visible}'); plot(1:9); print('{saved.as_posix()}', '-d{ext}'); close;")
+    assert r.ok, r.error
+    assert saved.is_file(), r.output
+    assert saved.read_bytes().startswith(start)
+
+
 @pytest.mark.skipif(os.name != "nt", reason="Octave only needs this on Windows")
 def test_octave_on_windows_gets_its_own_qt_plugins(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("QT_PLUGIN_PATH", "PyQt6's plugins")
