@@ -843,7 +843,7 @@ class OctaLabMainWindow(QMainWindow):
     # ------------------------------------------------------------------
     def new_script(self, title: str = "untitled.m", content: str = "", file_path: Path | None = None) -> MatlabCodeEditor:
         ext = Path(file_path or title).suffix.lower()
-        editor_cls = ModelicaCodeEditor if ext == ".mo" else (EesCodeEditor if ext in (".lse", ".ees") else MatlabCodeEditor)
+        editor_cls = ModelicaCodeEditor if ext == ".mo" else (EesCodeEditor if ext in (".lse", ".ees", ".eez") else MatlabCodeEditor)
         ed = editor_cls(file_path=file_path, dark=self._dark)
         ed.setPlainText(content)
         ed.document().setModified(False)
@@ -896,7 +896,7 @@ class OctaLabMainWindow(QMainWindow):
         if path is None:
             ed = self._current_editor()
             if not isinstance(ed, EesCodeEditor):
-                QMessageBox.information(self, "LibreSolvE", "Open an EES / LibreSolvE file (.lse or .ees) first.")
+                QMessageBox.information(self, "LibreSolvE", "Open an EES / LibreSolvE file (.lse, .ees, or .eez) first.")
                 return
         else:
             ed = next((w for w in map(self.center_tabs.widget, range(self.center_tabs.count()))
@@ -1055,7 +1055,7 @@ class OctaLabMainWindow(QMainWindow):
             self,
             "Open",
             str(self._current_dir),
-            "All Supported (*.m *.omlx *.mo *.fmu *.lse *.ees *.json *.slx *.mat *.csv);;Scripts (*.m);;Live Scripts (*.omlx);;LibreSolvE / EES (*.lse *.ees);;Modelica (*.mo *.fmu);;Simulink Models (*.json *.slx);;MAT-Files (*.mat)",
+            "All Supported (*.m *.omlx *.mo *.fmu *.lse *.ees *.eez *.json *.slx *.mat *.csv);;Scripts (*.m);;Live Scripts (*.omlx);;LibreSolvE / EES (*.lse *.ees *.eez);;Modelica (*.mo *.fmu);;Simulink Models (*.json *.slx);;MAT-Files (*.mat)",
         )
         if fname:
             self.open_file(Path(fname))
@@ -1082,8 +1082,11 @@ class OctaLabMainWindow(QMainWindow):
             self.run_modelica(path, "compile")  # shows its inputs, outputs and parameters
             return
         try:
-            text = path.read_text(encoding="utf-8", errors="replace")
-        except OSError as exc:
+            if ext in (".ees", ".eez") and libresolve_bridge.is_binary_ees_file(path):
+                text = libresolve_bridge.extract_ees_text(path)
+            else:
+                text = path.read_text(encoding="utf-8", errors="replace")
+        except (OSError, RuntimeError) as exc:
             QMessageBox.warning(self, "Open Error", str(exc))
             return
         self.new_script(path.name, text, file_path=path)
@@ -1098,7 +1101,11 @@ class OctaLabMainWindow(QMainWindow):
             if w.file_path is None:
                 self.save_current_tab_as()
                 return
-            w.file_path.write_text(w.toPlainText(), encoding="utf-8")
+            ext = w.file_path.suffix.lower()
+            if isinstance(w, EesCodeEditor) and (ext == ".eez" or (ext == ".ees" and libresolve_bridge.is_binary_ees_file(w.file_path))):
+                libresolve_bridge.patch_ees_file(w.file_path, w.toPlainText())
+            else:
+                w.file_path.write_text(w.toPlainText(), encoding="utf-8")
             w.document().setModified(False)
             self.center_tabs.setTabText(self.center_tabs.currentIndex(), w.file_path.name)
             self.status_state.setText(f"Saved {w.file_path.name}")
@@ -1117,7 +1124,7 @@ class OctaLabMainWindow(QMainWindow):
         if isinstance(w, MatlabCodeEditor):
             if isinstance(w, EesCodeEditor):
                 fname, _ = QFileDialog.getSaveFileName(
-                    self, "Save As", str(self._current_dir / "model.lse"), "LibreSolvE / EES (*.lse *.ees)")
+                    self, "Save As", str(self._current_dir / "model.lse"), "LibreSolvE / EES (*.lse *.ees *.eez)")
             elif isinstance(w, ModelicaCodeEditor):
                 name = re.search(r"\b(?:model|block|package|class)\s+([A-Za-z_]\w*)", w.toPlainText())
                 fname, _ = QFileDialog.getSaveFileName(

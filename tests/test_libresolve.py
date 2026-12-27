@@ -63,6 +63,18 @@ class LibreSolvEBridgeTests(unittest.TestCase):
         pi = bridge.buckingham_pi("t[s], L[m], m[kg], g[m/s^2]")
         self.assertEqual(pi["piGroupCount"], 1)
 
+        # Native binary .EEZ export, solve, and lossless patch round-trip
+        with tempfile.TemporaryDirectory(prefix="octalab-eez-") as tmp:
+            eez_path = Path(tmp) / "cycle.eez"
+            bridge.patch_ees_file(eez_path, "$UnitSystem SI C kPa kJ mass\nT = 500 [C]\nP = 8000 [kPa]\nh = Enthalpy(Water, T=T, P=P)\n")
+            self.assertTrue(bridge.is_binary_ees_file(eez_path))
+            res_eez = bridge.solve_model(str(eez_path))
+            self.assertAlmostEqual(res_eez["variables"]["h"]["value"], 3399.37259, places=2)
+            # Losslessly patch equations inside the binary .EEZ and re-solve
+            bridge.patch_ees_file(eez_path, "$UnitSystem SI C kPa kJ mass\nT = 600 [C]\nP = 8000 [kPa]\nh = Enthalpy(Water, T=T, P=P)\n")
+            res_eez2 = bridge.solve_model(str(eez_path))
+            self.assertGreater(res_eez2["variables"]["h"]["value"], 3600.0)
+
     def test_octave_shims_and_sim_with_libresolve_block(self):
         _require_lse_or_skip(self)
         installs = discover_octaves()

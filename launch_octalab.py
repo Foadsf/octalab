@@ -56,7 +56,7 @@ def _build_parser() -> argparse.ArgumentParser:
         prog="launch_octalab.py",
         description="Run unmodified GNU Octave + OctaLink inside a MATLAB & Simulink-style IDE.",
     )
-    p.add_argument("files", nargs="*", help="Scripts (.m), Live Scripts (.omlx), Modelica (.mo), LibreSolvE (.lse/.ees), or Simulink models (.json) to open.")
+    p.add_argument("files", nargs="*", help="Scripts (.m), Live Scripts (.omlx), Modelica (.mo), LibreSolvE (.lse/.ees/.eez), or Simulink models (.json) to open.")
     p.add_argument("--list", action="store_true", help="List discovered GNU Octave installations and OctaLink status.")
     p.add_argument("--octave", metavar="PATH", help="Explicit path to octave-cli / octave executable.")
     p.add_argument("--octc", metavar="PATH", help="Explicit path to octc AOT compiler binary.")

@@ -32,7 +32,7 @@ from typing import Any, Callable
 from octalab.discovery import find_octalink_dir
 from octalab.profile import default_profiles_root
 
-LIBRESOLVE_RELEASE = "v2.1.1"
+LIBRESOLVE_RELEASE = "v2.3.0"
 _BASE_URL = f"https://github.com/Foadsf/LibreSolvE/releases/download/{LIBRESOLVE_RELEASE}/"
 
 
@@ -48,12 +48,12 @@ class Asset:
 
 
 ASSETS: dict[str, Asset] = {
-    "windows-x86_64": Asset("lse-win-x64.exe", "3908587974f5603f5be321f6dda22bc91c75b085ba68b08be27e6245eccdd9ab", 35),
-    "windows-arm64": Asset("lse-win-arm64.exe", "76e3d13c2ec8331d17592aee74a89cfa704a690342607eaa43919a8613a1f8b1", 35),
-    "linux-x86_64": Asset("lse-linux-x64", "ea3618764d0c484e9115d61954983f0ca72ff350957931670e4a07f4b19c32a0", 36),
-    "linux-aarch64": Asset("lse-linux-arm64", "1a2dece12363ec935752f9330764bb9c317b411effa9cdcb3fbe80faac05a986", 35),
-    "macos-arm64": Asset("lse-osx-arm64", "3d5d6259f1b79f13daff264bdb79a27b5aef1483b3fd77227c25646d0fc2ee8e", 35),
-    "macos-x86_64": Asset("lse-osx-x64", "1d29348c370941fdf9053954e4bf9b99e0b23b94d7ff3e413fb1ba377e41224a", 36),
+    "windows-x86_64": Asset("lse-win-x64.exe", "46b0d5a2e32a3ebc2bdb6dcf9c3d9bb947b5f6bb0d54f890b7a35b0fbd1f7364", 35),
+    "windows-arm64": Asset("lse-win-arm64.exe", "100d7b5e1c6a811f7e8068ef2880c125e8cb0293e40b8658e076c6403400db9e", 35),
+    "linux-x86_64": Asset("lse-linux-x64", "262070a6e9a06f6dee9dab27bed9435907fd0f55fb85ea4dcc42d2914b976f56", 36),
+    "linux-aarch64": Asset("lse-linux-arm64", "f27c17a8266099b6c931aa057e161a32d0f34bfbc9ed7427ae8a5e62d828d6f1", 35),
+    "macos-arm64": Asset("lse-osx-arm64", "9f53da9206bf882386686d8c8be69a85c6210e673d837c028d9054f396b9f1cf", 35),
+    "macos-x86_64": Asset("lse-osx-x64", "4c495ea141bc64aff389fc9c17fc2807a86e5345c9a9201db2d005895892f3b4", 36),
 }
 
 INSTALL_HINT = (
@@ -247,34 +247,89 @@ def _run_serve_once(payload: dict[str, Any]) -> dict[str, Any]:
     return reply
 
 
-def resolve_model(spec: str, cwd: Path | None = None) -> tuple[str, Path | None, str]:
-    """Return ``(source_text, base_dir, label)`` for a .lse/.ees/.ris file or inline equation string."""
+def is_binary_ees_file(path: Path) -> bool:
+    """Return True if *path* is a compressed F-Chart .EEZ (PKZIP) or binary F-Chart .EES file."""
+    try:
+        head = path.read_bytes()[:20]
+    except OSError:
+        return False
+    if len(head) >= 4 and head[:4] == b"PK\x03\x04":
+        return True
+    if len(head) >= 20 and 3 <= head[0] <= 15 and chr(head[1]).isalpha():
+        return all(0x20 <= b <= 0x7E for b in head[1 : 1 + head[0]])
+    return False
+
+
+def extract_ees_text(path: Path) -> str:
+    """Extract clean plain-text EES equations from a binary .EES/.EEZ file via ``lse extract-ees``."""
+    found = discover_libresolve()
+    if found is None:
+        raise RuntimeError(INSTALL_HINT)
+    proc = subprocess.run(
+        [str(found.executable), "extract-ees", str(path)],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError((proc.stderr or proc.stdout).strip() or f"Failed to extract {path.name}")
+    return proc.stdout
+
+
+def patch_ees_file(target_path: Path, equations_text: str) -> None:
+    """Losslessly patch equations into an existing binary .EES/.EEZ (or export a new .EEZ)."""
+    found = discover_libresolve()
+    if found is None:
+        raise RuntimeError(INSTALL_HINT)
+    with tempfile.NamedTemporaryFile("w", suffix=".lse", encoding="utf-8", delete=False) as tf:
+        tf.write(equations_text)
+        tmp_eq = Path(tf.name)
+    try:
+        if target_path.is_file() and is_binary_ees_file(target_path):
+            cmd = [str(found.executable), "patch-ees", str(target_path), str(tmp_eq), "-o", str(target_path)]
+        else:
+            cmd = [str(found.executable), "export-ees", str(tmp_eq), "-o", str(target_path)]
+        proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30)
+        if proc.returncode != 0:
+            raise RuntimeError((proc.stderr or proc.stdout).strip() or f"Failed to save {target_path.name}")
+    finally:
+        tmp_eq.unlink(missing_ok=True)
+
+
+def resolve_model_target(spec: str, cwd: Path | None = None) -> tuple[str | None, Path | None, Path | None, str]:
+    """Return ``(inline_source, file_path, base_dir, label)`` for a .lse/.ees/.eez/.ris file or inline equations."""
     base = (cwd or Path.cwd()).resolve()
     raw = str(spec or "").strip()
     if not raw:
-        raise ValueError("Provide a .lse/.ees file path or inline EES equations.")
+        raise ValueError("Provide a .lse/.ees/.eez file path or inline EES equations.")
 
-    # Direct file or named example lookup when it does not look like multi-line / equation code
     if "\n" not in raw and "=" not in raw:
-        candidates = [base / raw, base / f"{raw}.lse", base / f"{raw}.ees"]
+        candidates = [base / raw, base / f"{raw}.lse", base / f"{raw}.ees", base / f"{raw}.eez"]
         ol = find_octalink_dir()
         if ol is not None:
-            candidates += [ol / "examples" / "libresolve" / name for name in (raw, f"{raw}.lse", f"{raw}.ees")]
+            candidates += [ol / "examples" / "libresolve" / name for name in (raw, f"{raw}.lse", f"{raw}.ees", f"{raw}.eez")]
         for cand in candidates:
             if cand.is_file():
                 p = cand.resolve()
-                return p.read_text(encoding="utf-8-sig"), p.parent, p.name
+                return None, p, p.parent, p.name
         raise FileNotFoundError(f"LibreSolvE model '{raw}' not found in {base}.")
 
-    # Could still be a path containing '='? Only treat as file if it exists on disk.
     cand_path = Path(raw)
     if not cand_path.is_absolute():
         cand_path = base / cand_path
     if "\n" not in raw and cand_path.is_file():
         p = cand_path.resolve()
-        return p.read_text(encoding="utf-8-sig"), p.parent, p.name
+        return None, p, p.parent, p.name
 
-    return raw, base, "<inline>"
+    return raw, None, base, "<inline>"
+
+
+def resolve_model(spec: str, cwd: Path | None = None) -> tuple[str, Path | None, str]:
+    """Return ``(source_text, base_dir, label)`` for a .lse/.ees/.eez/.ris file or inline equation string."""
+    inline_src, file_path, base_dir, label = resolve_model_target(spec, cwd=cwd)
+    if file_path is not None:
+        if is_binary_ees_file(file_path):
+            return extract_ees_text(file_path), base_dir, label
+        return file_path.read_text(encoding="utf-8-sig"), base_dir, label
+    return inline_src or "", base_dir, label
 
 
 def solve_model(
@@ -284,14 +339,17 @@ def solve_model(
     strict_units: bool = False,
     cwd: Path | None = None,
 ) -> dict[str, Any]:
-    source, base_dir, label = resolve_model(spec, cwd=cwd)
+    inline_src, file_path, base_dir, label = resolve_model_target(spec, cwd=cwd)
     req: dict[str, Any] = {
         "op": "solve",
-        "source": source,
         "autoUnits": bool(auto_units),
         "strictUnits": bool(strict_units),
         "baseDir": str(base_dir) if base_dir else "",
     }
+    if file_path is not None:
+        req["file"] = str(file_path)
+    else:
+        req["source"] = inline_src or ""
     if parameters:
         req["overrides"] = {str(k): float(v) for k, v in parameters.items()}
     reply = _run_serve_once(req)

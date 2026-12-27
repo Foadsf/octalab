@@ -745,7 +745,7 @@ class CurrentFolderPanel(QWidget):
                 pass
         elif ext == ".fmu":
             info += "<br>Functional Mock-up Unit (FMI)"
-        elif ext in (".lse", ".ees"):
+        elif ext in (".lse", ".ees", ".eez"):
             info += "<br>LibreSolvE / EES Equation Model"
         self.details_lbl.setText(info)
 
@@ -787,7 +787,7 @@ class CurrentFolderPanel(QWidget):
                     a_mo = QAction(label, self)
                     a_mo.triggered.connect(lambda _c=False, a=action: self.modelica_requested.emit(p, a))
                     menu.addAction(a_mo)
-            if p.suffix.lower() in (".lse", ".ees"):
+            if p.suffix.lower() in (".lse", ".ees", ".eez"):
                 for label, action in (("Solve (solveees)", "solve"),
                                       ("Add to Simulink Model...", "insert")):
                     a_lse = QAction(label, self)
