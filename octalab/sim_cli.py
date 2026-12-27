@@ -28,9 +28,10 @@ def _ensure_octalink_path() -> Path:
         sys.path.insert(0, s)
     if str(REPO_ROOT) not in sys.path:
         sys.path.insert(0, str(REPO_ROOT))
-    from octalab import modelica_bridge
+    from octalab import libresolve_bridge, modelica_bridge
 
     modelica_bridge.activate()  # the JModelica that Modelica blocks are compiled with
+    libresolve_bridge.activate()  # the LibreSolvE CLI that LibreSolvE blocks evaluate with
     return VENDOR_OCTALINK
 
 

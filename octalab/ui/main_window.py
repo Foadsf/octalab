@@ -31,7 +31,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from octalab import __version__, modelica_bridge
+from octalab import __version__, libresolve_bridge, modelica_bridge
 from octalab.discovery import OctaveInstall, find_octalink_dir
 from octalab.kernel import ExecutionResult, OctaveKernel
 from octalab.octc_bridge import discover_octc
@@ -44,6 +44,7 @@ from octalab.ui.apps import (
     DocBrowserDialog,
     ImportDataDialog,
     JModelicaDialog,
+    LibreSolvEDialog,
     OctcCompilerDialog,
     PreferencesDialog,
     ProfilerDialog,
@@ -51,7 +52,7 @@ from octalab.ui.apps import (
     SignalAnalyzerDialog,
     ToolboxManagerDialog,
 )
-from octalab.ui.editor import LiveScriptEditor, MatlabCodeEditor, ModelicaCodeEditor
+from octalab.ui.editor import EesCodeEditor, LiveScriptEditor, MatlabCodeEditor, ModelicaCodeEditor
 from octalab.ui.panels import (
     CommandHistoryPanel,
     CommandWindow,
@@ -107,6 +108,7 @@ class OctaLabMainWindow(QMainWindow):
         self._apply_theme(self._dark)
 
         modelica_bridge.activate()  # for Modelica blocks in the embedded OctaLink
+        libresolve_bridge.activate()  # for LibreSolvE blocks in the embedded OctaLink
         self.bridge.start()
 
     def _fit_to_screen(self) -> None:
@@ -437,6 +439,7 @@ class OctaLabMainWindow(QMainWindow):
         lay.addWidget(self._ribbon_section("MODEL-BASED DESIGN", self._hbox([
             self._large_btn("Simulink", "simulink", self.open_simulink_start_page, "Simulink block diagram environment (OctaLink)"),
             self._large_btn("JModelica", "modelica", self.open_jmodelica_dialog, "Modelica compiler: version and installation"),
+            self._large_btn("LibreSolvE", "libresolve", self.open_libresolve_dialog, "LibreSolvE (EES) equation & thermodynamics CLI: version and installation"),
             self._large_btn("Control System\nDesigner", "bode", self.open_control_designer, "Bode, Nyquist, Step, Pole-Zero & PID"),
         ])))
 
@@ -539,6 +542,7 @@ class OctaLabMainWindow(QMainWindow):
             self._vbox([
                 self._small_btn("Modelica DC Motor", "modelica", lambda: self.open_simulink_model("modelica_dc_motor")),
                 self._small_btn("Modelica Ball", "modelica", lambda: self.open_simulink_model("modelica_bouncing_ball")),
+                self._small_btn("LibreSolvE Turbine", "libresolve", lambda: self.open_simulink_model("libresolve_steam_turbine")),
             ]),
             self._vbox([
                 self._small_btn("Inverted Pendulum", "simulink", lambda: self.open_simulink_model("mwe_inverted_pendulum")),
@@ -662,6 +666,7 @@ class OctaLabMainWindow(QMainWindow):
             lambda p, m: self.open_octc_compiler(source_file=p, mode=m)
         )
         self.current_folder.modelica_requested.connect(lambda p, action: self.run_modelica(p, action))
+        self.current_folder.libresolve_requested.connect(lambda p, action: self.run_libresolve(p, action))
 
         self.history_panel.command_activated.connect(self.run_command)
         self.history_panel.create_script_requested.connect(lambda code: self.new_script("from_history.m", code))
@@ -837,8 +842,9 @@ class OctaLabMainWindow(QMainWindow):
     # Editor, Live Script & Variable Editor Tabs
     # ------------------------------------------------------------------
     def new_script(self, title: str = "untitled.m", content: str = "", file_path: Path | None = None) -> MatlabCodeEditor:
-        modelica = Path(file_path or title).suffix.lower() == ".mo"
-        ed = (ModelicaCodeEditor if modelica else MatlabCodeEditor)(file_path=file_path, dark=self._dark)
+        ext = Path(file_path or title).suffix.lower()
+        editor_cls = ModelicaCodeEditor if ext == ".mo" else (EesCodeEditor if ext in (".lse", ".ees") else MatlabCodeEditor)
+        ed = editor_cls(file_path=file_path, dark=self._dark)
         ed.setPlainText(content)
         ed.document().setModified(False)
         ed.run_requested.connect(self._run_code_from_editor)
@@ -867,6 +873,53 @@ class OctaLabMainWindow(QMainWindow):
         dlg = JModelicaDialog(self)
         dlg.installed.connect(lambda: self.status_state.setText("JModelica installed"))
         dlg.show()
+
+    # ---- LibreSolvE (EES)
+    def new_ees_model(self) -> EesCodeEditor:
+        template = (
+            "{ LibreSolvE / EES Model }\n"
+            "$UnitSystem SI C kPa kJ mass\n\n"
+            "T_1 = 500 [C]\n"
+            "P_1 = 8000 [kPa]\n"
+            "h_1 = Enthalpy(Water, T=T_1, P=P_1)\n"
+            "s_1 = Entropy(Water, T=T_1, P=P_1)\n"
+        )
+        return self.new_script("model.lse", template)  # type: ignore[return-value]
+
+    def open_libresolve_dialog(self) -> None:
+        dlg = LibreSolvEDialog(self)
+        dlg.installed.connect(lambda: self.status_state.setText("LibreSolvE installed"))
+        dlg.show()
+
+    def run_libresolve(self, path: Path | None = None, action: str = "solve") -> None:
+        """Solve a LibreSolvE / EES file via solveees(), or add it as an OctaLink block."""
+        if path is None:
+            ed = self._current_editor()
+            if not isinstance(ed, EesCodeEditor):
+                QMessageBox.information(self, "LibreSolvE", "Open an EES / LibreSolvE file (.lse or .ees) first.")
+                return
+        else:
+            ed = next((w for w in map(self.center_tabs.widget, range(self.center_tabs.count()))
+                       if isinstance(w, EesCodeEditor) and w.file_path == path.resolve()), None)
+        if ed is not None:
+            if ed.file_path is None or ed.document().isModified():
+                self.center_tabs.setCurrentWidget(ed)
+                self.save_current_tab()
+            if ed.file_path is None or ed.document().isModified():
+                return
+            path = ed.file_path
+        path = path.resolve()
+        if not libresolve_bridge.status()["installed"]:
+            self.open_libresolve_dialog()
+            return
+        if action == "insert":
+            panel = self._ensure_simulink_panel()
+            self.center_tabs.setCurrentWidget(panel)
+            self.toolstrip.setCurrentIndex(4)
+            panel.add_libresolve_block(path)
+            return
+        arg = "'" + (path.name if path.parent == self._current_dir else path.as_posix()).replace("'", "''") + "'"
+        self.run_command(f"ees_out = solveees({arg}); disp(ees_out.values);")
 
     def run_modelica(self, path: Path | None = None, action: str = "simulate") -> None:
         """Simulate or compile a Modelica file or FMU, or put it in the diagram. Default: the open editor tab."""
@@ -932,7 +985,11 @@ class OctaLabMainWindow(QMainWindow):
         self.bridge.execute_async(code, callback=done)
 
     def _run_code_from_editor(self, code: str) -> None:
-        if isinstance(self.center_tabs.currentWidget(), ModelicaCodeEditor):
+        cur = self.center_tabs.currentWidget()
+        if isinstance(cur, EesCodeEditor):
+            self.run_libresolve()
+            return
+        if isinstance(cur, ModelicaCodeEditor):
             self.run_modelica()
             return
         if code.strip():
@@ -998,7 +1055,7 @@ class OctaLabMainWindow(QMainWindow):
             self,
             "Open",
             str(self._current_dir),
-            "All Supported (*.m *.omlx *.mo *.fmu *.json *.slx *.mat *.csv);;Scripts (*.m);;Live Scripts (*.omlx);;Modelica (*.mo *.fmu);;Simulink Models (*.json *.slx);;MAT-Files (*.mat)",
+            "All Supported (*.m *.omlx *.mo *.fmu *.lse *.ees *.json *.slx *.mat *.csv);;Scripts (*.m);;Live Scripts (*.omlx);;LibreSolvE / EES (*.lse *.ees);;Modelica (*.mo *.fmu);;Simulink Models (*.json *.slx);;MAT-Files (*.mat)",
         )
         if fname:
             self.open_file(Path(fname))
@@ -1058,7 +1115,10 @@ class OctaLabMainWindow(QMainWindow):
     def save_current_tab_as(self) -> None:
         w = self.center_tabs.currentWidget()
         if isinstance(w, MatlabCodeEditor):
-            if isinstance(w, ModelicaCodeEditor):
+            if isinstance(w, EesCodeEditor):
+                fname, _ = QFileDialog.getSaveFileName(
+                    self, "Save As", str(self._current_dir / "model.lse"), "LibreSolvE / EES (*.lse *.ees)")
+            elif isinstance(w, ModelicaCodeEditor):
                 name = re.search(r"\b(?:model|block|package|class)\s+([A-Za-z_]\w*)", w.toPlainText())
                 fname, _ = QFileDialog.getSaveFileName(
                     self, "Save As", str(self._current_dir / f"{name.group(1) if name else 'Model'}.mo"), "Modelica (*.mo)")
@@ -1359,6 +1419,7 @@ class OctaLabMainWindow(QMainWindow):
             ("New Script", "File", lambda: self.new_script()),
             ("New Live Script", "File", lambda: self.new_live_script()),
             ("New Modelica Model", "File", self.new_modelica_model),
+            ("New LibreSolvE / EES Model (.lse)", "File", self.new_ees_model),
             ("Open...", "File", self.open_file_dialog),
             ("Simulink Start Page", "Simulink", self.open_simulink_start_page),
             ("Blank Simulink Model", "Simulink", self.new_simulink_model),
@@ -1371,6 +1432,9 @@ class OctaLabMainWindow(QMainWindow):
             ("Simulate Modelica Model (simmodelica)", "Modelica", lambda: self.run_modelica(action="simulate")),
             ("Compile Modelica Model to FMU (compilemodelica)", "Modelica", lambda: self.run_modelica(action="compile")),
             ("JModelica (install, version)", "Apps", self.open_jmodelica_dialog),
+            ("LibreSolvE (install, version)", "Apps", self.open_libresolve_dialog),
+            ("LibreSolvE Steam Turbine Model", "Simulink", lambda: self.open_simulink_model("libresolve_steam_turbine")),
+            ("Solve LibreSolvE / EES Model (solveees)", "LibreSolvE", lambda: self.run_libresolve(action="solve")),
             ("Control System Designer", "Apps", self.open_control_designer),
             ("Signal Analyzer", "Apps", self.open_signal_analyzer),
             ("Curve Fitter", "Apps", self.open_curve_fitter),

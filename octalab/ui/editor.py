@@ -210,6 +210,45 @@ class ModelicaHighlighter(MatlabHighlighter):
         return match.end()
 
 
+EES_KEYWORDS = {
+    "DUPLICATE", "END", "FUNCTION", "PROCEDURE", "SUBPROGRAM", "MODULE",
+    "CALL", "IF", "THEN", "ELSE", "ENDIF", "REPEAT", "UNTIL", "GOTO", "SUM", "PRODUCT",
+}
+EES_BUILTINS = {
+    "Enthalpy", "Entropy", "Temperature", "Pressure", "Volume", "Density", "Quality",
+    "IntEnergy", "Cp", "Cv", "Viscosity", "Conductivity", "Prandtl", "Exergy", "Phase$",
+    "P_sat", "T_sat", "HumRat", "RelHum", "WetBulb", "DewPoint", "CONVERT", "CONVERTTEMP",
+    "Integral", "PD", "LAP", "DIV", "DIV_GRAD", "Moody_f", "LMTD",
+}
+
+
+class EesHighlighter(MatlabHighlighter):
+    """EES / LibreSolvE: { ... } and \" ... \" comments, $directives, [units], keywords & thermo calls."""
+
+    _token = re.compile(
+        r"""\{[^}]*\}|"[^"]*"|\$[A-Za-z_]\w*|\[[^\]]+\]|'[^']*'|\b\d+(?:\.\d*)?(?:[eE][+-]?\d+)?|[A-Za-z_]\w*\$?"""
+    )
+
+    def highlightBlock(self, text: str) -> None:
+        self.setCurrentBlockState(0)
+        for m in self._token.finditer(text):
+            word, start, length = m.group(), m.start(), m.end() - m.start()
+            if word.startswith("{") or word.startswith('"'):
+                self.setFormat(start, length, self.fmt_comment)
+            elif word.startswith("$"):
+                self.setFormat(start, length, self.fmt_keyword)
+            elif word.startswith("'"):
+                self.setFormat(start, length, self.fmt_string)
+            elif word.startswith("["):
+                self.setFormat(start, length, self.fmt_builtin)
+            elif word[0].isdigit():
+                self.setFormat(start, length, self.fmt_number)
+            elif word.upper() in EES_KEYWORDS:
+                self.setFormat(start, length, self.fmt_keyword)
+            elif word in EES_BUILTINS:
+                self.setFormat(start, length, self.fmt_builtin)
+
+
 class _LineNumberGutter(QWidget):
     def __init__(self, editor: "MatlabCodeEditor") -> None:
         super().__init__(editor)
@@ -550,6 +589,15 @@ class ModelicaCodeEditor(MatlabCodeEditor):
 
     def current_section_code(self) -> str:
         return self.toPlainText()
+
+
+class EesCodeEditor(ModelicaCodeEditor):
+    """Editor tab for a LibreSolvE / EES equation file (.lse / .ees). F5 solves it via solveees()."""
+
+    comment_mark = "{}"
+
+    def _make_highlighter(self, dark: bool) -> MatlabHighlighter:
+        return EesHighlighter(self.document(), dark=dark)
 
 
 class _LiveCellWidget(QFrame):

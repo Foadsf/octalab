@@ -655,6 +655,7 @@ class CurrentFolderPanel(QWidget):
     run_file_requested = pyqtSignal(Path)
     compile_file_requested = pyqtSignal(Path, str)
     modelica_requested = pyqtSignal(Path, str)
+    libresolve_requested = pyqtSignal(Path, str)
 
     def __init__(self, initial_dir: Path, parent=None) -> None:
         super().__init__(parent)
@@ -744,6 +745,8 @@ class CurrentFolderPanel(QWidget):
                 pass
         elif ext == ".fmu":
             info += "<br>Functional Mock-up Unit (FMI)"
+        elif ext in (".lse", ".ees"):
+            info += "<br>LibreSolvE / EES Equation Model"
         self.details_lbl.setText(info)
 
     def _on_double_click(self, index) -> None:
@@ -784,6 +787,12 @@ class CurrentFolderPanel(QWidget):
                     a_mo = QAction(label, self)
                     a_mo.triggered.connect(lambda _c=False, a=action: self.modelica_requested.emit(p, a))
                     menu.addAction(a_mo)
+            if p.suffix.lower() in (".lse", ".ees"):
+                for label, action in (("Solve (solveees)", "solve"),
+                                      ("Add to Simulink Model...", "insert")):
+                    a_lse = QAction(label, self)
+                    a_lse.triggered.connect(lambda _c=False, a=action: self.libresolve_requested.emit(p, a))
+                    menu.addAction(a_lse)
         elif p.is_dir():
             a_cd = QAction("Open Folder", self)
             a_cd.triggered.connect(lambda: (self.set_directory(p), self.folder_changed.emit(p)))

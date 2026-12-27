@@ -46,6 +46,7 @@ _START_TEMPLATES: tuple[tuple[str, str, str, str], ...] = (
     ("Van der Pol Oscillator", "mwe_van_der_pol", "Nonlinear limit-cycle oscillator with editable damping", "plot"),
     ("Digital Motor (Stiff)", "mwe_motor_position_digital", "Discrete Zero-Pole controller + ZOH on implicit SDIRK4", "signal"),
     ("Modelica DC Motor (PI)", "modelica_dc_motor", "DC motor written in Modelica, compiled by JModelica, under PI control", "modelica"),
+    ("LibreSolvE Steam Turbine", "libresolve_steam_turbine", "IAPWS-IF97 steam turbine stage coupled via LibreSolvE (EES) CLI", "libresolve"),
     ("Adaptive Cruise (ACC)", "robotics_acc_adaptive_cruise", "Multi-loop spacing & velocity control for autonomous driving", "simulink"),
 )
 
@@ -321,6 +322,25 @@ class SimulinkPanel(QWidget):
         block.params["model file"] = str(path)
         block.params["model class"] = model_class
         win.edit_modelica_block(block)
+        return True
+
+    def add_libresolve_block(self, path: Path) -> bool:
+        """Put a LibreSolvE (.lse/.ees) model into the open diagram and show its block dialog."""
+        win = self.octalink_win
+        if not win:
+            return False
+        self.stack.setCurrentIndex(1)
+        point = None
+        blocks = [b.sceneBoundingRect() for b in win.current_scene.blocks]
+        if blocks:
+            point = QPointF(min(r.left() for r in blocks), max(r.bottom() for r in blocks) + 60)
+        block = win.insert_block("LibreSolvE Model", point)
+        if block is None:
+            return False
+        win.view.ensureVisible(block)
+        block.params["model file"] = str(path)
+        block.params["equations"] = ""
+        win.edit_libresolve_block(block)
         return True
 
     def push_workspace_variables(self, variables: list[dict[str, Any]]) -> int:

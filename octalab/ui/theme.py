@@ -539,6 +539,10 @@ _SVG_ICONS: dict[str, str] = {
       <path d="M8 16V8.5l4 4.5 4-4.5V16" stroke="#6A1B9A" stroke-linejoin="round" stroke-linecap="round"/>
       <path d="M1.5 12h3M19.5 12h3" stroke="#1F2933"/>
     </svg>""",
+    "libresolve": """<svg viewBox="0 0 24 24" fill="none" stroke-width="1.6">
+      <rect x="4" y="4" width="16" height="16" rx="2.5" fill="#E6F4F1" stroke="#0C7A6B"/>
+      <path d="M15.5 8H9l4 4-4 4h6.5" stroke="#123A63" stroke-linejoin="round" stroke-linecap="round"/>
+    </svg>""",
     "run": """<svg viewBox="0 0 24 24"><polygon points="6,4 20,12 6,20" fill="#2E9E44" stroke="#1E6F2E" stroke-width="1.2"/></svg>""",
     "run_section": """<svg viewBox="0 0 24 24" fill="none">
       <rect x="3" y="4" width="18" height="16" rx="2" fill="#FFF9C4" stroke="#D4A017" stroke-width="1.4"/>

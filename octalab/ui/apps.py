@@ -36,7 +36,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from octalab import modelica_bridge
+from octalab import libresolve_bridge, modelica_bridge
 from octalab.octc_bridge import (
     OCTC_COMPILERS,
     OCTC_OPT_LEVELS,
@@ -539,6 +539,100 @@ class JModelicaDialog(QDialog):
             super().reject()
 
 
+class LibreSolvEDialog(QDialog):
+    """Shows the LibreSolvE CLI (`lse`) OctaLab uses, and installs the pinned release."""
+
+    installed = pyqtSignal()
+    _progress = pyqtSignal(int, int)
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("LibreSolvE")
+        self.resize(560, 260)
+        self._worker: _OctcWorker | None = None
+        lay = QVBoxLayout(self)
+        asset = libresolve_bridge.platform_asset()
+        intro = QLabel(
+            "LibreSolvE solves EES / LibreSolvE equation models (.lse, .ees), 70+ thermodynamic fluids, "
+            "nonlinear PDEs, and Buckingham Pi analysis for the editor, <code>solveees</code>, <code>eesprop</code>, "
+            "<code>buckinghampi</code>, and the LibreSolvE Model block. OctaLab installs monolithic release "
+            f"{libresolve_bridge.LIBRESOLVE_RELEASE} into its own tools folder ({asset.megabytes} MB, SHA-256 verified). "
+            "LibreSolvE is free software under the GNU LGPL v3."
+        )
+        intro.setWordWrap(True)
+        lay.addWidget(intro)
+        self.status_lbl = QLabel()
+        self.status_lbl.setWordWrap(True)
+        self.status_lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        lay.addWidget(self.status_lbl, 1)
+        self.bar = QProgressBar()
+        self.bar.hide()
+        lay.addWidget(self.bar)
+        row = QHBoxLayout()
+        self.btn_install = QPushButton()
+        self.btn_install.clicked.connect(lambda: self.install())
+        self.btn_file = QPushButton("Install from File...")
+        self.btn_file.setToolTip("Install the same pinned release from a local lse binary")
+        self.btn_file.clicked.connect(self._install_from_file)
+        self.btn_close = QPushButton("Close")
+        self.btn_close.clicked.connect(self.reject)
+        for button in (self.btn_install, self.btn_file):
+            row.addWidget(button)
+        row.addStretch()
+        row.addWidget(self.btn_close)
+        lay.addLayout(row)
+        self._progress.connect(self._show_progress)
+        self.refresh()
+
+    def refresh(self) -> None:
+        state = libresolve_bridge.status()
+        self.status_lbl.setText(("LibreSolvE " if state["installed"] else "") + state["text"])
+        self.btn_install.setText("Install Again" if state["installed"] else "Download and Install")
+
+    def _install_from_file(self) -> None:
+        name = libresolve_bridge.platform_asset().name
+        path, _ = QFileDialog.getOpenFileName(self, f"Select {name}", name, "Executables (*.exe *);;All Files (*)")
+        if path:
+            self.install(path)
+
+    def install(self, binary: str | None = None) -> None:
+        if self._worker is not None:
+            return
+        for button in (self.btn_install, self.btn_file, self.btn_close):
+            button.setEnabled(False)
+        self.bar.setRange(0, 0)
+        self.bar.show()
+        self.status_lbl.setText("Installing..." if binary else "Downloading...")
+        self._worker = _OctcWorker(
+            lambda: libresolve_bridge.install_libresolve_release(binary, self._progress.emit), self)
+        self._worker.finished_result.connect(self._finished)
+        self._worker.start()
+
+    def _show_progress(self, done: int, total: int) -> None:
+        if done < total:
+            self.bar.setRange(0, 100)
+            self.bar.setValue(int(100 * done / total))
+        else:
+            self.bar.setRange(0, 0)
+            self.status_lbl.setText("Verifying SHA-256...")
+
+    def _finished(self, pair: tuple[str, Any]) -> None:
+        self._worker.wait()
+        self._worker = None
+        self.bar.hide()
+        for button in (self.btn_install, self.btn_file, self.btn_close):
+            button.setEnabled(True)
+        self.refresh()
+        if pair[0] == "ok":
+            self.installed.emit()
+        else:
+            self.status_lbl.setText(f"LibreSolvE was not installed: {pair[1]}")
+
+    def reject(self) -> None:
+        if self._worker is None:
+            super().reject()
+
+
 class OctcCompilerDialog(QDialog):
     """MATLAB Application Compiler (`mcc`) & MATLAB Coder (`codegen`) App backed by `octc`."""
 
@@ -980,6 +1074,27 @@ _DOC_ENTRIES: list[dict[str, str]] = [
         "syntax": "compilemodelica('Model.mo', 'Library.Class', 'Output', 'model.fmu')",
         "summary": "Compile a Modelica model to an FMI 2.0 model-exchange FMU and show its inputs, outputs and parameters.",
         "example": "compilemodelica('DCMotor');",
+    },
+    {
+        "category": "Simulink & Modeling",
+        "name": "solveees",
+        "syntax": "out = solveees('SteamTurbineStage.lse', 'Parameters', struct('P_in', 9000))",
+        "summary": "Solve an EES / LibreSolvE equation file (.lse/.ees) or inline equation string via the `lse` CLI. Returns `out.values`, `out.units`, `out.unit_system`, and `out.pi_groups`. `libresolve install` installs the monolithic CLI.",
+        "example": "out = solveees('x + y = 10; x - y = 4'); disp(out.values);",
+    },
+    {
+        "category": "Simulink & Modeling",
+        "name": "eesprop",
+        "syntax": "p = eesprop('Water', 'T', 500, 'P', 8000)",
+        "summary": "Evaluate thermophysical properties (H, S, Density, Cp, Viscosity, Conductivity, Prandtl, Phase) for any of LibreSolvE's 70+ pure-managed fluids.",
+        "example": "p = eesprop('Water', 'T', 500, 'P', 8000); fprintf('h = %.2f kJ/kg, s = %.4f kJ/kg-K\\n', p.H, p.S);",
+    },
+    {
+        "category": "Simulink & Modeling",
+        "name": "buckinghampi",
+        "syntax": "r = buckinghampi('F_D[N], rho[kg/m^3], V[m/s], D[m], mu[Pa-s]', 'rho, V, D')",
+        "summary": "Perform exact Buckingham Pi dimensional analysis over Q via LibreSolvE and return recognized dimensionless groups (Re, Fr, We, Pr, Nu, etc.).",
+        "example": "r = buckinghampi('t[s], L[m], m[kg], g[m/s^2]'); disp(r.functionalRelation);",
     },
     {
         "category": "Compiler & Coder",

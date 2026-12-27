@@ -44,7 +44,7 @@ def _configure_pyqt6_plugins() -> None:
 
 _configure_pyqt6_plugins()
 
-from octalab import __version__, modelica_bridge
+from octalab import __version__, libresolve_bridge, modelica_bridge
 from octalab.discovery import discover_octaves, find_octalink_dir, find_octc_dir
 from octalab.kernel import OctaveKernel
 from octalab.octc_bridge import discover_octc, install_octc_release
@@ -56,7 +56,7 @@ def _build_parser() -> argparse.ArgumentParser:
         prog="launch_octalab.py",
         description="Run unmodified GNU Octave + OctaLink inside a MATLAB & Simulink-style IDE.",
     )
-    p.add_argument("files", nargs="*", help="Scripts (.m), Live Scripts (.omlx), Modelica (.mo), or Simulink models (.json) to open.")
+    p.add_argument("files", nargs="*", help="Scripts (.m), Live Scripts (.omlx), Modelica (.mo), LibreSolvE (.lse/.ees), or Simulink models (.json) to open.")
     p.add_argument("--list", action="store_true", help="List discovered GNU Octave installations and OctaLink status.")
     p.add_argument("--octave", metavar="PATH", help="Explicit path to octave-cli / octave executable.")
     p.add_argument("--octc", metavar="PATH", help="Explicit path to octc AOT compiler binary.")
@@ -73,6 +73,15 @@ def _build_parser() -> argparse.ArgumentParser:
         metavar="WHEEL",
         help=f"Download and SHA-256-verify JModelica {modelica_bridge.JMODELICA_RELEASE} into OctaLab's isolated tools dir, "
         "or install it from a wheel file downloaded before.",
+    )
+    p.add_argument("--libresolve", metavar="PATH", help="Explicit path to the LibreSolvE CLI executable (lse).")
+    p.add_argument(
+        "--install-libresolve",
+        nargs="?",
+        const="",
+        metavar="BINARY",
+        help=f"Download and SHA-256-verify LibreSolvE CLI {libresolve_bridge.LIBRESOLVE_RELEASE} into OctaLab's isolated tools dir, "
+        "or install it from a local binary downloaded before.",
     )
     p.add_argument("--profile-dir", metavar="DIR", help="Override private profile directory.")
     p.add_argument("--reset-profile", action="store_true", help="Wipe and recreate the private OctaLab profile.")
@@ -117,6 +126,13 @@ def _cmd_list(explicit: str | None, explicit_octc: str | None = None) -> int:
         print(f"JModelica:          {jm['text']}")
     else:
         print("JModelica:          not installed (run: python launch_octalab.py --install-jmodelica)")
+    lse = libresolve_bridge.status()
+    if lse["installed"]:
+        print(f"LibreSolvE:         {lse['text']}")
+    elif any(os.environ.get(v) for v in ("OCTALAB_LIBRESOLVE", "OCTALINK_LIBRESOLVE", "LIBRESOLVE_HOME")):
+        print(f"LibreSolvE:         {lse['text']}")
+    else:
+        print("LibreSolvE:         not installed (run: python launch_octalab.py --install-libresolve)")
     return 0 if installs else 1
 
 
@@ -152,6 +168,27 @@ def _cmd_install_jmodelica(wheel: str) -> int:
         print(f"ERROR: JModelica was not installed: {exc}", file=sys.stderr)
         return 1
     print(f"Installed JModelica {result['text']}")
+    return 0
+
+
+def _cmd_install_libresolve(binary: str) -> int:
+    asset = libresolve_bridge.platform_asset()
+    print(f"Installing LibreSolvE {libresolve_bridge.LIBRESOLVE_RELEASE} into OctaLab isolated tools dir "
+          f"({'from ' + binary if binary else f'downloading {asset.megabytes} MB'}, SHA-256 verified)...", flush=True)
+    shown = [0]
+
+    def progress(done: int, total: int) -> None:
+        percent = 100 * done // total if total else 0
+        if percent >= shown[0] + 10:
+            shown[0] = percent - percent % 10
+            print(f"  {shown[0]} %", flush=True)
+
+    try:
+        result = libresolve_bridge.install_libresolve_release(binary or None, progress)
+    except (OSError, RuntimeError) as exc:
+        print(f"ERROR: LibreSolvE was not installed: {exc}", file=sys.stderr)
+        return 1
+    print(f"Installed LibreSolvE {result['text']}")
     return 0
 
 
@@ -401,8 +438,12 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.install_jmodelica is not None:
         return _cmd_install_jmodelica(args.install_jmodelica)
+    if args.install_libresolve is not None:
+        return _cmd_install_libresolve(args.install_libresolve)
     if args.jmodelica:
         os.environ["OCTALAB_JMODELICA"] = str(Path(args.jmodelica).expanduser().resolve())
+    if args.libresolve:
+        os.environ["OCTALAB_LIBRESOLVE"] = str(Path(args.libresolve).expanduser().resolve())
     if args.octc:
         os.environ["OCTALAB_OCTC"] = args.octc
     if args.list:

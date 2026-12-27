@@ -38,6 +38,8 @@ jobs:
         run: python launch_octalab.py --install-octc
       - name: Install verified JModelica into isolated OctaLab tools dir
         run: python launch_octalab.py --install-jmodelica
+      - name: Install verified LibreSolvE CLI into isolated OctaLab tools dir
+        run: python launch_octalab.py --install-libresolve
       - name: Run unit, kernel, Simulink (OctaLink), and octc tests
         run: |
           python launch_octalab.py --list
@@ -46,6 +48,10 @@ jobs:
         env:
           OCTALAB_REQUIRE_JMODELICA: "1"
         run: xvfb-run -a python -m pytest -v -s tests/test_modelica.py
+      - name: Test LibreSolvE shims, thermo properties, Buckingham Pi & OctaLink block
+        env:
+          OCTALAB_REQUIRE_LIBRESOLVE: "1"
+        run: xvfb-run -a python -m pytest -v -s tests/test_libresolve.py
       - name: Validate packaging scripts and C SFX launcher syntax
         run: |
           python packaging/bundle.py version
@@ -78,3 +84,9 @@ jobs:
         env:
           OCTALAB_REQUIRE_JMODELICA: "1"
         run: python -m pytest -v tests/test_modelica.py
+      - name: Install verified LibreSolvE CLI and run bridge checks
+        env:
+          OCTALAB_REQUIRE_LIBRESOLVE: "1"
+        run: |
+          python launch_octalab.py --install-libresolve
+          python -m pytest -v tests/test_libresolve.py

@@ -54,6 +54,15 @@ Applying the zero-fork, isolated-profile philosophy of [FreeCAD NX-Style](https:
     set_param('loop/Motor', 'R', '3');
     ```
   - Compiling needs a C compiler: JModelica brings one on Windows; on Linux install `gcc`, `g++` and `make`, on macOS run `xcode-select --install`. FMI 2.0 model exchange only; `slbuild` and `linmod` refuse diagrams with a Modelica block. OctaLink's [Modelica page](https://github.com/Foadsf/octalink/blob/main/docs/MODELICA.md) has the details and limits.
+- **LibreSolvE (EES) Equation, Thermodynamics & Dimensional Analysis via [LibreSolvE](https://github.com/Foadsf/LibreSolvE)**:
+  - Run `python launch_octalab.py --install-libresolve` (or type `libresolve install`, or click **Apps -> LibreSolvE**) to download and SHA-256-verify the pinned monolithic `lse` CLI binary (`v2.1.1`) into `%LOCALAPPDATA%\OctaLab\tools\libresolve\`. An existing executable can be chosen with `--libresolve PATH` or `OCTALAB_LIBRESOLVE`.
+  - Open `.lse` / `.ees` files in the **Editor** (EES syntax highlighting, `F5` solves via `solveees`), use the **Current Folder** context menu, or call LibreSolvE directly from Octave scripts and the Command Window:
+    ```matlab
+    out = solveees('SteamTurbineStage.lse', 'Parameters', struct('P_in', 9000));
+    p   = eesprop('Water', 'T', 500, 'P', 8000);          % 70+ pure-managed fluids
+    r   = buckinghampi('F_D[N], rho[kg/m^3], V[m/s], D[m], mu[Pa-s]', 'rho, V, D');
+    simout = sim('libresolve_steam_turbine');             % OctaLink LibreSolvE Model block
+    ```
 - **Seamless Embedded Simulink (OctaLink) + CLI Bridge**:
   - Open embedded OctaLink from the **Simulink** button or by typing `simulink` or `open_system('mwe_dc_motor')` in the Command Window.
   - Run block diagrams programmatically from Octave scripts and the Command Window:
@@ -102,6 +111,7 @@ python launch_octalab.py --model mwe_dc_motor    # open directly into an OctaLin
 python launch_octalab.py --theme dark            # launch with MATLAB R2025a-style Dark theme
 python launch_octalab.py --eval "disp(magic(3))" # headless execution in the isolated Octave kernel
 python launch_octalab.py --install-jmodelica    # install the JModelica compiler for Modelica models
+python launch_octalab.py --install-libresolve   # install the LibreSolvE CLI (lse) for EES models & thermo properties
 python launch_octalab.py --reset-profile         # wipe and recreate the private OctaLab profile
 python launch_octalab.py --smoke-test smoke_out  # run full end-to-end self-test & capture screenshots
 ```

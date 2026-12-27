@@ -100,6 +100,14 @@ class OctaveKernel:
         env["OCTALAB_SIM_CLI"] = str((PACKAGE_ROOT / "sim_cli.py").resolve())
         env["OCTALAB_OCTC_CLI"] = str((PACKAGE_ROOT / "octc_cli.py").resolve())
         env["OCTALAB_MODELICA_CLI"] = str((PACKAGE_ROOT / "modelica_cli.py").resolve())
+        env["OCTALAB_LIBRESOLVE_CLI"] = str((PACKAGE_ROOT / "libresolve_cli.py").resolve())
+        try:
+            from octalab import libresolve_bridge
+            libresolve_bridge.activate()
+            if os.environ.get("OCTALINK_LIBRESOLVE"):
+                env["OCTALINK_LIBRESOLVE"] = os.environ["OCTALINK_LIBRESOLVE"]
+        except Exception:
+            pass
         env["PYTHONIOENCODING"] = "utf-8"
         # Isolate GNU Octave's own Qt/plugin runtime from Python's PyQt6 runtime
         env.pop("QT_PLUGIN_PATH", None)
