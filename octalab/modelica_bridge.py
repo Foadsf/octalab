@@ -32,9 +32,9 @@ from xml.etree import ElementTree
 from octalab.discovery import find_octalink_dir
 from octalab.profile import default_profiles_root
 
-JMODELICA_RELEASE = "2.15.0-rc1"
+JMODELICA_RELEASE = "2.17.2"
 _BASE_URL = f"https://github.com/JModelica/JModelica/releases/download/{JMODELICA_RELEASE}/"
-_PREFIX = "jmodelica-2.15.0rc1-py3-none-"
+_PREFIX = "jmodelica-2.17.2-py3-none-"
 
 
 @dataclass(frozen=True)
@@ -49,11 +49,11 @@ class Asset:
 
 
 ASSETS: dict[str, Asset] = {
-    "windows-x86_64": Asset(f"{_PREFIX}win_amd64.whl", "0ded3bc82b718f22315f34b3e4f016bf72fe0762ee92fd7ad4dd16d5e2166e02", 193),
-    "linux-x86_64": Asset(f"{_PREFIX}manylinux_2_28_x86_64.whl", "ae9df1bf2e9e2ee02dd78feaeb1f86ae954fe559b638bd9fb055b47e8ea3951b", 61),
-    "linux-aarch64": Asset(f"{_PREFIX}manylinux_2_28_aarch64.whl", "860c7c7f8a49570c080045014acc4fdafe0e93deb473349719d96de338fc49f0", 60),
-    "macos-arm64": Asset(f"{_PREFIX}macosx_11_0_arm64.whl", "4621860490fead9c3788d40d66bddc96296e3e3a3adc8db6b41070e3448fea54", 56),
-    "macos-x86_64": Asset(f"{_PREFIX}macosx_11_0_x86_64.whl", "f932db435a93aadf2ea8ff4a7444cbec4f0d0db583c46da213fe090b43b207e9", 57),
+    "windows-x86_64": Asset(f"{_PREFIX}win_amd64.whl", "d2297f45ef47041d59d282846d6f5dc720c909313a093df3caac79a3d9fa5e74", 199),
+    "linux-x86_64": Asset(f"{_PREFIX}manylinux_2_28_x86_64.whl", "54b1a9c644b20155fe11b0f2ba4e1b7b76b5f17eb17651700a6d3133bf2fa09f", 68),
+    "linux-aarch64": Asset(f"{_PREFIX}manylinux_2_28_aarch64.whl", "f6f77cf539abe736feeb84195470625a52df26e360c48839048950f630c42911", 67),
+    "macos-arm64": Asset(f"{_PREFIX}macosx_11_0_arm64.whl", "f19c4d65d0d491479ca5d5803b3b701ed9731b528fa884167660d9bd09ad5c4d", 62),
+    "macos-x86_64": Asset(f"{_PREFIX}macosx_11_0_x86_64.whl", "ec1b7aa111bedc825dd69edd58e7aff818b957d3ec84ce87adfb2afaf95df538", 63),
 }
 
 INSTALL_HINT = (

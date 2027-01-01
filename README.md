@@ -39,7 +39,7 @@ Applying the zero-fork, isolated-profile philosophy of [FreeCAD NX-Style](https:
     octc doctor                       % inspect C toolchains
     ```
 - **Modelica models via [JModelica](https://github.com/JModelica/JModelica)**:
-  - Run `python launch_octalab.py --install-jmodelica` (or type `jmodelica install`, or click **Apps → JModelica**) to install the pinned release 2.15.0-rc1 into `%LOCALAPPDATA%\OctaLab\tools\jmodelica\`. The download is checked against a SHA-256 in the source code before it is unpacked. `--install-jmodelica FILE.whl` installs from a file for computers without internet access. An existing installation can be chosen with `--jmodelica DIR` or `OCTALAB_JMODELICA`.
+  - Run `python launch_octalab.py --install-jmodelica` (or type `jmodelica install`, or click **Apps → JModelica**) to install the pinned release 2.17.2 into `%LOCALAPPDATA%\OctaLab\tools\jmodelica\`. The download is checked against a SHA-256 in the source code before it is unpacked. `--install-jmodelica FILE.whl` installs from a file for computers without internet access. An existing installation can be chosen with `--jmodelica DIR` or `OCTALAB_JMODELICA`.
   - Open a `.mo` file in the **Editor** (highlighting, `F5` compiles, simulates and plots), use the context menu of the **Current Folder**, or the Command Window:
     ```matlab
     out = simmodelica('Motor.mo', 'StopTime', 5, 'Parameters', struct('R', 2), 'Inputs', struct('v', 12));
@@ -90,7 +90,7 @@ Tagging `v<version>` triggers [`.github/workflows/release.yml`](.github/workflow
 
 The Windows and Linux executables are built on their own platform and must pass a test on a clean native runner before publishing. The macOS executables are cross-built on Linux with the method of [floss-macos-gui-mwe](https://github.com/Foadsf/floss-macos-gui-mwe), because GitHub often has no Mac runner to give. [`packaging/macos/check_dist.py`](packaging/macos/check_dist.py) checks architecture, signatures, libraries and contents there. The workflow also runs them on real Macs, but publishing does not wait for that, so the release notes say which file was run on a Mac.
 
-**JModelica is fetched on demand, not bundled.** Its licence (GPL-3.0) would allow bundling. The reasons are size and use: it adds a download of 56 MB (macOS) to 193 MB (Windows) to executables of 511 to 698 MB, and on Windows 618 MB to what the first start unpacks, for everyone, while only Modelica users need it. On Linux and macOS a bundled copy would still not work on its own, because compiling a model needs the system's C compiler. Every platform installs it with one command, `OctaLab-<ver>-... --install-jmodelica`, and the release workflow runs exactly that with each executable and then compiles and simulates a model in both engines.
+**JModelica is fetched on demand, not bundled.** Its licence (GPL-3.0) would allow bundling. The reasons are size and use: it adds a download of 62 MB (macOS) to 199 MB (Windows) to executables of 511 to 698 MB, and on Windows 625 MB to what the first start unpacks, for everyone, while only Modelica users need it. On Linux and macOS a bundled copy would still not work on its own, because compiling a model needs the system's C compiler. Every platform installs it with one command, `OctaLab-<ver>-... --install-jmodelica`, and the release workflow runs exactly that with each executable and then compiles and simulates a model in both engines.
 
 ## Quick Start (From Source)
 

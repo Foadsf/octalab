@@ -71,7 +71,7 @@ def test_every_release_asset_is_pinned():
     assert len({a.sha256 for a in bridge.ASSETS.values()}) == 5
     for asset in bridge.ASSETS.values():
         assert len(asset.sha256) == 64 and int(asset.sha256, 16)
-        assert asset.url.startswith("https://github.com/JModelica/JModelica/releases/download/2.15.0-rc1/jmodelica-")
+        assert asset.url.startswith("https://github.com/JModelica/JModelica/releases/download/2.17.2/jmodelica-")
     assert bridge.platform_asset() in bridge.ASSETS.values()
 
 
@@ -395,7 +395,7 @@ def test_errors_reach_the_command_window(octave, monkeypatch):
     ):
         result = kernel.execute(code)
         assert not result.ok and message in (result.error + result.output), (code, result.error, result.output)
-    assert "2.15.0" in _ok(kernel, "jmodelica")
+    assert bridge.JMODELICA_RELEASE in _ok(kernel, "jmodelica")
 
 
 def test_simulink_commands_with_a_modelica_block(octave):
