@@ -207,6 +207,16 @@ jobs:
           Write-Host $check
           if ($code -ne 0) { exit $code }
           if ($check -notmatch "modelica_error=\S+ OK") { throw "The Modelica model was not simulated." }
+      # LibreSolvE is not in the executable either.
+      - name: Install LibreSolvE on demand and solve equations
+        shell: pwsh
+        timeout-minutes: 10
+        run: |
+          $Exe = (Get-ChildItem dl -Filter "OctaLab-*.exe" | Select-Object -First 1).FullName
+          & $Exe --install-libresolve | Out-Host
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $Exe --eval "s = solveees('x + y = 10; x - y = 4'); p = eesprop('Water', 'T', 500, 'P', 8000); m = sim('libresolve_steam_turbine', 'StopTime', 1, 'FixedStep', 0.25); assert(abs(s.values.x - 7) < 1e-9 && abs(p.H - 3399.37259) < 1e-2 && max(m.yout(:,1)) > 6000);" | Out-Host
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -255,6 +265,14 @@ jobs:
           "$IMG" --install-jmodelica
           "$IMG" --headless-check | tee check.json
           grep -E "modelica_error=[^ ]+ OK" check.json
+      - name: Install LibreSolvE on demand and solve equations
+        timeout-minutes: 10
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: |
+          IMG="$(ls dl/OctaLab-*.AppImage)"
+          "$IMG" --install-libresolve
+          "$IMG" --eval "s = solveees('x + y = 10; x - y = 4'); p = eesprop('Water', 'T', 500, 'P', 8000); m = sim('libresolve_steam_turbine', 'StopTime', 1, 'FixedStep', 0.25); assert(abs(s.values.x - 7) < 1e-9 && abs(p.H - 3399.37259) < 1e-2 && max(m.yout(:,1)) > 6000);"
       - if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -295,6 +313,12 @@ jobs:
           "$BIN" --install-jmodelica
           "$BIN" --headless-check | tee check.json
           grep -E "modelica_error=[^ ]+ OK" check.json
+      - name: Install LibreSolvE on demand and solve equations
+        timeout-minutes: 10
+        run: |
+          BIN="$(ls dl/OctaLab-*-macos-*)"
+          "$BIN" --install-libresolve
+          "$BIN" --eval "s = solveees('x + y = 10; x - y = 4'); p = eesprop('Water', 'T', 500, 'P', 8000); m = sim('libresolve_steam_turbine', 'StopTime', 1, 'FixedStep', 0.25); assert(abs(s.values.x - 7) < 1e-9 && abs(p.H - 3399.37259) < 1e-2 && max(m.yout(:,1)) > 6000);"
       - if: always()
         uses: actions/upload-artifact@v4
         with:

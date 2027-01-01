@@ -55,7 +55,7 @@ Applying the zero-fork, isolated-profile philosophy of [FreeCAD NX-Style](https:
     ```
   - Compiling needs a C compiler: JModelica brings one on Windows; on Linux install `gcc`, `g++` and `make`, on macOS run `xcode-select --install`. FMI 2.0 model exchange only; `slbuild` and `linmod` refuse diagrams with a Modelica block. OctaLink's [Modelica page](https://github.com/Foadsf/octalink/blob/main/docs/MODELICA.md) has the details and limits.
 - **LibreSolvE (EES) Equation, Thermodynamics & Dimensional Analysis via [LibreSolvE](https://github.com/Foadsf/LibreSolvE)**:
-  - Run `python launch_octalab.py --install-libresolve` (or type `libresolve install`, or click **Apps -> LibreSolvE**) to download and SHA-256-verify the pinned monolithic `lse` CLI binary (`v2.1.1`) into `%LOCALAPPDATA%\OctaLab\tools\libresolve\`. An existing executable can be chosen with `--libresolve PATH` or `OCTALAB_LIBRESOLVE`.
+  - Run `python launch_octalab.py --install-libresolve` (or type `libresolve install`, or click **Apps -> LibreSolvE**) to download and SHA-256-verify the pinned monolithic `lse` CLI binary (`v2.3.0`) into `%LOCALAPPDATA%\OctaLab\tools\libresolve\`. An existing executable can be chosen with `--libresolve PATH` or `OCTALAB_LIBRESOLVE`.
   - Open `.lse` / `.ees` files in the **Editor** (EES syntax highlighting, `F5` solves via `solveees`), use the **Current Folder** context menu, or call LibreSolvE directly from Octave scripts and the Command Window:
     ```matlab
     out = solveees('SteamTurbineStage.lse', 'Parameters', struct('P_in', 9000));
